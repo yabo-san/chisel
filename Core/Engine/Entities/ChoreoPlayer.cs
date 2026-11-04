@@ -19,7 +19,7 @@ public interface ChoreoActor
     public void OnPlayGesture(string targetEntity);
 }
 
-[EntityDescriptor]
+[EntityDescriptor("Plays the choreo scene at Scene Path on PlayScene and fires OnSceneComplete.")]
 [ExposeEntityProperty("Scene Path", Rockwall.EntityPropertyType.String, "Path to the choreo scene relative to the working/content folder. EG. 'Scene/myScene.choreo'.")]
 [RegisterEntityInputs("PlayScene")]
 [RegisterEntityOutputs("OnSceneComplete")]

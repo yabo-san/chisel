@@ -54,12 +54,13 @@ void main()
         WorldPos.w = (fakeViewPosition * Projection).w;
     }
 
-    Normal = in_Normal0.xyz;
+    // Brush entities (doors, movers) carry rotation in World; static world has World = identity.
+    Normal = normalize((vec4(in_Normal0.xyz, 0.0) * World).xyz);
     TextureCoordinate = in_TextureCoordinate0;
     LightCoordinate = in_TextureCoordinate1;
 
-    FaceTangent = in_Tangent0;
-    FaceBinormal = in_Binormal0;
+    FaceTangent = (vec4(in_Tangent0, 0.0) * World).xyz;
+    FaceBinormal = (vec4(in_Binormal0, 0.0) * World).xyz;
 
     Basis1 = LM_B1.x * in_Tangent0 + LM_B1.y * in_Binormal0 + LM_B1.z * in_Normal0.xyz;
     Basis2 = LM_B2.x * in_Tangent0 + LM_B2.y * in_Binormal0 + LM_B2.z * in_Normal0.xyz;

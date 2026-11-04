@@ -7,7 +7,7 @@ using Rockwall;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Ambient soundscape script, played when the listener is within Trigger Distance or on TriggerSoundscape. Sound Position N place its positional layers.")]
     [EntityVisualize(typeof(SphereVisualizer))]
     [VisualizerProperty(nameof(SphereVisualizer.Radius), "Trigger Distance")]
     [ExposeEntityProperty("Soundscape", Rockwall.EntityPropertyType.String, "The name of the soundscape script to play.")]
@@ -15,14 +15,14 @@ namespace Engine.Entities
         "Whether this soundscape should be triggered by the listener coming within a certain distance. " +
         "Disabling this will allow you to trigger this soundscape to become active via inputs.")]
     [ExposeEntityProperty("Trigger Distance", Rockwall.EntityPropertyType.Float, "How big the trigger distance is.")]
-    [ExposeEntityPropertyTarget("Sound Position 0")]
-    [ExposeEntityPropertyTarget("Sound Position 1")]
-    [ExposeEntityPropertyTarget("Sound Position 2")]
-    [ExposeEntityPropertyTarget("Sound Position 3")]
-    [ExposeEntityPropertyTarget("Sound Position 4")]
-    [ExposeEntityPropertyTarget("Sound Position 5")]
-    [ExposeEntityPropertyTarget("Sound Position 6")]
-    [ExposeEntityPropertyTarget("Sound Position 7")]
+    [ExposeEntityPropertyTarget("Sound Position 0", "Entity whose position plays the soundscape's positional layer 0.")]
+    [ExposeEntityPropertyTarget("Sound Position 1", "Entity whose position plays the soundscape's positional layer 1.")]
+    [ExposeEntityPropertyTarget("Sound Position 2", "Entity whose position plays the soundscape's positional layer 2.")]
+    [ExposeEntityPropertyTarget("Sound Position 3", "Entity whose position plays the soundscape's positional layer 3.")]
+    [ExposeEntityPropertyTarget("Sound Position 4", "Entity whose position plays the soundscape's positional layer 4.")]
+    [ExposeEntityPropertyTarget("Sound Position 5", "Entity whose position plays the soundscape's positional layer 5.")]
+    [ExposeEntityPropertyTarget("Sound Position 6", "Entity whose position plays the soundscape's positional layer 6.")]
+    [ExposeEntityPropertyTarget("Sound Position 7", "Entity whose position plays the soundscape's positional layer 7.")]
     [RegisterEntityInputs("TriggerSoundscape")]
     public class Soundscape : WorldEntity
     {

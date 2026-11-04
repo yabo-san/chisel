@@ -125,6 +125,10 @@ public partial class MapEditor : UserControl
     {
         gridSizeLabel.Content = Transformable.GridSize;
     }
+    public void SetMapWarning(string text)
+    {
+        mapWarningLabel.Text = text;
+    }
 
     public void ChangePrimitiveRes(object? sender, NumericUpDownValueChangedEventArgs args)
     {

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Detail brush: drawn and collided like the world but left out of the BSP/vis split (trim, ornaments).")]
     public class FuncDetail : BrushEntity
     {
         public FuncDetail() 

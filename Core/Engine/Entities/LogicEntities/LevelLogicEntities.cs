@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.LogicEntities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Loads another map on ChangeLevel (the parameter is a map path relative to this map).")]
 [RegisterEntityInputs("ChangeLevel")]
 public class LogicChangeLevel : WorldEntity
 {
@@ -29,7 +29,7 @@ public class LogicChangeLevel : WorldEntity
         });
     }
 }
-[EntityDescriptor()]
+[EntityDescriptor("Carries the entities inside Transition Volume into the next map, aligned to the Destination Anchor there.")]
 [ExposeEntityPropertyTarget("Transition Volume", "Target name for the FuncTrigger to carry entities into a new level.")]
 [ExposeEntityProperty("Destination Anchor", Rockwall.EntityPropertyType.String, "Name of the LogicTransitionLevel entity in the destination map to align to.")]
 [ExposeEntityProperty("Clear Map Cache", Rockwall.EntityPropertyType.Bool, "Clears the existing map cache once the next level is loaded, useful if there is a point where the player cannot backtrack.")]
@@ -86,7 +86,7 @@ public abstract class LogicFilter : WorldEntity
     }
     public abstract bool Test(WorldEntity entity);
 }
-[EntityDescriptor()]
+[EntityDescriptor("Filter for triggers: only entities of Classname pass. Name it, then set it as a trigger's Filter Name.")]
 [ExposeEntityProperty("Classname", Rockwall.EntityPropertyType.String, "The allowed classname through this filter")]
 public class LogicClassFilter : LogicFilter
 {

@@ -305,10 +305,11 @@ namespace Engine.Physics
 
                 // A valid convex hull needs at least 4 non-coplanar points; anything less is
                 // degenerate (e.g. a brush with no drawn geometry) and would make Jolt unhappy.
-                if (hullVerts.Length < 4) continue;
+                if (hullVerts.Length < 4 || SafeBrushHulls.Flat(hullVerts)) { SafeBrushHulls.AddBox(compoundSettings, GlobalMapData.ActiveMap.BrushBounds[brushIdx], anchor, densityMultiplier); added++; continue; }   // flat hulls crash Jolt; use the box
 
                 using var hullSettings = new ConvexHullShapeSettings(hullVerts.AsSpan());
                 var hullShape = (ConvexHullShape)hullSettings.Create();
+                if (hullShape == null || hullShape.Handle == System.IntPtr.Zero) { SafeBrushHulls.AddBox(compoundSettings, GlobalMapData.ActiveMap.BrushBounds[brushIdx], anchor, densityMultiplier); added++; continue; }   // Jolt failed to make the hull; use the box
                 hullShape.Density *= densityMultiplier;
 
                 compoundSettings.AddShape(System.Numerics.Vector3.Zero, System.Numerics.Quaternion.Identity, hullShape);
@@ -367,7 +368,7 @@ namespace Engine.Physics
                         .Select(v => new System.Numerics.Vector3(v.X, v.Y, v.Z))
                         .ToArray();
 
-                    if (hullVerts.Length < 4) continue;
+                    if (hullVerts.Length < 4 || SafeBrushHulls.Flat(hullVerts)) continue;   // flat hulls crash Jolt
 
                     using var hullSettings = new ConvexHullShapeSettings(hullVerts.AsSpan());
                     var shape = hullSettings.Create();

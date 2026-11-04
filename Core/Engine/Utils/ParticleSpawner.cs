@@ -452,7 +452,7 @@ namespace Engine.Utils
 
             foreach (var d in data)
             {
-                var light = MainEngine.ActiveStaticLights[d.LightNum];
+                int li = MainEngine.ActiveStaticLights.FindIndex(l => l.ID == d.LightNum); if (li < 0) continue; var light = MainEngine.ActiveStaticLights[li];   // IDs aren't list positions once live lamps leave the list (Rendering/Lighting/HybridLighting.cs)
                 float dst = Vector3.Distance(position, light.Position);
                 if (light.Range < dst) continue;
                 color += light.Color.ToVector3() * light.Intensity * (1f - dst / light.Range);

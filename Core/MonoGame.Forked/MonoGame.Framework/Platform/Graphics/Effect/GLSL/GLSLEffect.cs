@@ -51,8 +51,13 @@ namespace Microsoft.Xna.Framework.Graphics
                 throw new InvalidOperationException(
                     $"GLSLEffect pass '{Name}' failed to link its GLSL program. Check the debug output for the GLSL compiler/linker log.");
 
-            GL.UseProgram(program.Program);
-            GraphicsExtensions.CheckGLError();
+            // Chisel: only switch programs when it changes (the device tracks the bound one).
+            if (device.CurrentShaderProgram != program)
+            {
+                GL.UseProgram(program.Program);
+                GraphicsExtensions.CheckGLError();
+                device.CurrentShaderProgram = program;
+            }
 
             if (_lastProgram != program)
             {
@@ -64,8 +69,12 @@ namespace Microsoft.Xna.Framework.Graphics
                 _lastProgram = program;
             }
 
+            // Programs are shared by effects built from the same sources: when another effect
+            // used this one last, its uniforms are someone else's, so send all of ours.
+            bool force = !GLSLEffectParameter.CacheUniforms || !ReferenceEquals(program.LastGLSLEffect, _effect);
+            program.LastGLSLEffect = _effect;
             foreach (var parameter in _effect.Parameters)
-                parameter.Apply(program.Program);
+                parameter.Apply(program.Program, force);
 
             BindTextures(_vertexSamplers, device.VertexTextures, device.VertexSamplerStates);
             BindTextures(_pixelSamplers, device.Textures, device.SamplerStates);

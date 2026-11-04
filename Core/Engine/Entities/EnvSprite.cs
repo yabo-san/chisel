@@ -9,7 +9,7 @@ using System;
 
 namespace Engine.Entities;
 
-[EntityDescriptor]
+[EntityDescriptor("Billboard sprite drawn with Sprite Material. Show/Hide/SetSize/SetAlpha/SetColor inputs.")]
 [ExposeEntityProperty("Sprite Material", Rockwall.EntityPropertyType.Material, "Material for the sprite.")]
 [ExposeEntityProperty("Sprite Size", Rockwall.EntityPropertyType.Float, "Size in units that this sprite will render as.", defaultValue: "1")]
 [ExposeEntityPropertyEnum("Render Mode", "Changes how this sprite renders. See docs for more info.", "General",

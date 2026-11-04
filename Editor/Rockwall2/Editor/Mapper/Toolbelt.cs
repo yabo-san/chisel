@@ -31,6 +31,10 @@ public static class Toolbelt
     public static bool EnableGroups = true;
     public static bool HideToolFaces = false;
     public static bool ShowFog = true;
+    // Light radius/cone gizmos and shootable-lamp markers in every viewport.
+    public static bool ShowLightGizmos = true;
+    // Lines between linked entities (Next chains, EntityTarget keys, I/O outputs, Move Parent).
+    public static bool ShowLinks = true;
 
     public static bool FlipSelectShift = false;
     public static bool FlipScrollShift = false;

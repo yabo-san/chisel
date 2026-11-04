@@ -4,6 +4,7 @@ using Avalonia.Data.Core;
 using Avalonia.Data.Core.Plugins;
 using Avalonia.Markup.Xaml;
 using Rockwall2.Editor.Common;
+using Rockwall2.Editor.Common.Utils;
 using Rockwall2.ViewModels;
 using Rockwall2.Views;
 using System.Linq;
@@ -25,13 +26,24 @@ public partial class App : Application
         {
             DisableAvaloniaDataAnnotationValidation();
 
-            var setup = new StartWindow();
-            desktop.MainWindow = setup;
-            setup.Show();
+            EditorAutotest.ParseArgs(desktop.Args ?? []);
 
-            var tcs = new TaskCompletionSource<bool>();
-            setup.Closed += (_, _) => tcs.TrySetResult(setup.Result == true);
-            var success = await tcs.Task;
+            bool success;
+            if (EditorAutotest.Active)
+            {
+                // Scripted run: the config comes from the command line, no start window.
+                success = EditorAutotest.LoadConfig();
+            }
+            else
+            {
+                var setup = new StartWindow();
+                desktop.MainWindow = setup;
+                setup.Show();
+
+                var tcs = new TaskCompletionSource<bool>();
+                setup.Closed += (_, _) => tcs.TrySetResult(setup.Result == true);
+                success = await tcs.Task;
+            }
 
             if (!success)
             {
@@ -41,8 +53,15 @@ public partial class App : Application
 
             var main = new MainWindow();
             desktop.MainWindow = main;
+            if (EditorAutotest.Active) EditorAutotest.PrepareWindow(main);
             main.Show();
             main.InitMainWindow();
+            if (EditorAutotest.Active)
+            {
+                // InitializeComponent (above) applied the XAML's Maximized state; place it again now.
+                EditorAutotest.PlaceWindow(main);
+                EditorAutotest.Begin(main);
+            }
         }
 
         base.OnFrameworkInitializationCompleted();

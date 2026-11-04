@@ -145,7 +145,11 @@ public static class ToolbarDefinitions
             ToolButtonDef.Toggle("show_tool_faces", "Show Tool Faces", atlas.Get(8,1), atlas.Get(7,1), 
                 new RelayCommand(()=>{ Toolbelt.HideToolFaces = !Toolbelt.HideToolFaces; }), true),
             ToolButtonDef.Toggle("show_fog", "Show Fog", atlas.Get(13,1), atlas.Get(12,1),
-                new RelayCommand(()=>{ Toolbelt.ShowFog = !Toolbelt.ShowFog; }), true)
+                new RelayCommand(()=>{ Toolbelt.ShowFog = !Toolbelt.ShowFog; }), true),
+            ToolButtonDef.Toggle("show_light_gizmos", "Show Light Gizmos (range, cone, shootable hit radius)", atlas.Get(6,2), atlas.Get(5,2),
+                new RelayCommand(()=>{ Toolbelt.ShowLightGizmos = !Toolbelt.ShowLightGizmos; }), true),
+            ToolButtonDef.Toggle("show_links", "Show Links (Next chains, target keys, outputs, move parents)", atlas.Get(7,2), atlas.Get(7,2),
+                new RelayCommand(()=>{ Toolbelt.ShowLinks = !Toolbelt.ShowLinks; }), true)
         )
     };
     public static void ApplyDefaultHotbarAssignments()

@@ -16,6 +16,7 @@ namespace Microsoft.Xna.Framework.Graphics
         int GLDepthTexture { get; set; }
         int MultiSampleCount { get; }
         int LevelCount { get; }
+        DepthFormat DepthStencilFormat { get; }
 
         TextureTarget GetFramebufferTarget(RenderTargetBinding renderTargetBinding);
     }

@@ -35,6 +35,9 @@ void main()
                      + lm2 * dot(Basis2, Normal)
                      + lm3 * dot(Basis3, Normal);
 
+    if (!BakedLighting)
+        lightColor = AmbientLightColor;
+
     lightColor = ApplyRealtimeLights(lightColor, Normal, WorldPos.xyz).rgb;
 
     gl_FragColor = vec4(ApplyLight(texColor.rgb, lightColor), texColor.a);

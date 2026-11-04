@@ -179,11 +179,14 @@ namespace Engine.Utils
                 var min = new Vector3(float.MaxValue);
                 var max = new Vector3(float.MinValue);
 
-                foreach (var vert in Model.Bodygroups[0].MeshData.Vertices)
-                {
-                    min = Vector3.Min(min, vert.Position);
-                    max = Vector3.Max(max, vert.Position);
-                }
+                // every bodygroup (a tree's leaves are not in its trunk's): the bounds cull it to the
+                // view and behind buildings, so they must hold all of it
+                foreach (var bodygroup in Model.Bodygroups)
+                    foreach (var vert in bodygroup.MeshData.Vertices)
+                    {
+                        min = Vector3.Min(min, vert.Position);
+                        max = Vector3.Max(max, vert.Position);
+                    }
                 meshBounds = new OrientedBoundingBox(min - Vector3.One * 0.5f, max + Vector3.One * 0.5f);
             }
 
@@ -664,6 +667,7 @@ namespace Engine.Utils
         }
         public new void Dispose()
         {
+            shadow?.Dispose();   // free the decal shadow target (undisposed, the finalizer stalled quit ~10 s)
             foreach (var slot in slots)
             {
                 slot.Value.Dispose();
@@ -696,8 +700,16 @@ namespace Engine.Utils
             if (!IsRagdoll) base.CheckForLights(position, ambientIntensity);
             else base.CheckForLights(ragdollOrigin, ambientIntensity);
         }
+        /// <summary>
+        /// The time this Update advances the animation by, if set (>= 0); else the last frame's. A model
+        /// that sleeps (updated every few frames: far or off screen) passes the time since its last
+        /// update, so its animation keeps pace instead of slowing down.
+        /// </summary>
+        public float DeltaOverride = -1f;
+
         public override void Update(Vector3? overrideShadowProjectionPoint = null)
         {
+            float animDelta = DeltaOverride >= 0f ? DeltaOverride : MainEngine.PreviousFrameDelta;
             base.Update(IsRagdoll ? ragdollOrigin : overrideShadowProjectionPoint);
 
             if (Model?.LODLevels != null && Model.LODLevels.Count > 0)
@@ -723,7 +735,7 @@ namespace Engine.Utils
             bool lodChanged = currentLodLevel != previousLodLevel;
             previousLodLevel = currentLodLevel;
 
-            if (skinned && !IsRagdoll) animator?.Update(MainEngine.PreviousFrameDelta);
+            if (skinned && !IsRagdoll) animator?.Update(animDelta);
             if (skinned && IsRagdoll)
             {
                 var invTransform = Matrix.Invert(Transform);
@@ -822,7 +834,7 @@ namespace Engine.Utils
             }
             if (!IsRagdoll)
             {
-                morphAnimator.Update(MainEngine.PreviousFrameDelta);
+                morphAnimator.Update(animDelta);
             }
 
             if (skinned && meshBounds.Size == Vector3.Zero)
@@ -956,6 +968,12 @@ namespace Engine.Utils
                                                                               (float.Abs(a.Z - b.Z) < 0.01f) && (float.Abs(a.W - b.W) < 0.01f);
         public void RenderShadowTexture(WorldEntity entityFrom, OrientedBoundingBox? overrideBounds = null)
         {
+            // Real shadow maps replace the rendered sun decal shadow.
+            if (Rendering.Lighting.InteractionRenderer.Enabled)
+            {
+                if (shadowDecalIndex != -1) DeleteShadow();
+                return;
+            }
 
             if (shadowDecalIndex != -1)
             {
@@ -1010,6 +1028,7 @@ namespace Engine.Utils
 
             if (shadow.Width != CurrentShadowQuality.res || ForceShadowReprojection)
             {
+                shadow?.Dispose();   // the old size's target, freed before the new one
                 shadow = new RenderTarget2D(MainEngine.Instance.GraphicsDevice, CurrentShadowQuality.res, CurrentShadowQuality.res, false, SurfaceFormat.Color, DepthFormat.None, 0, RenderTargetUsage.PlatformContents);
             }
 
@@ -1087,7 +1106,31 @@ namespace Engine.Utils
             }
 
             meshBounds.Transformation = Transform;
-            if (RenderEngine.CameraBoundingFrustum.Contains(meshBounds.GetBoundingBox()) == ContainmentType.Disjoint && !ignoreFrustum && !skinned) return;
+            var worldBounds = meshBounds.GetBoundingBox();
+            // Skinned models were always drawn, even behind the camera. Their bounds are the bind
+            // pose plus half a metre (set on their first Update); a further metre covers what an
+            // animation reaches past that. Ragdolls and models not yet updated still always draw.
+            bool onScreen;
+            if (ignoreFrustum) onScreen = true;
+            else if (skinned)
+                onScreen = IsRagdoll || meshBounds.Size == Vector3.Zero
+                    || RenderEngine.CameraBoundingFrustum.Contains(new BoundingBox(worldBounds.Min - Vector3.One, worldBounds.Max + Vector3.One)) != ContainmentType.Disjoint;
+            else onScreen = RenderEngine.CameraBoundingFrustum.Contains(worldBounds) != ContainmentType.Disjoint;
+            // behind a building (BoxOcclusion): not drawn or lit, still a shadow caster
+            if (onScreen && !ignoreFrustum && !(skinned && (IsRagdoll || meshBounds.Size == Vector3.Zero))
+                && BoxOcclusion.IsOccluded(skinned ? new BoundingBox(worldBounds.Min - Vector3.One, worldBounds.Max + Vector3.One) : worldBounds, 2))
+                onScreen = false;
+
+            // Every submitted model can cast shadows (even off screen); only on-screen ones get lit passes.
+            Rendering.Lighting.InteractionRenderer.RecordModel(this, view ?? RenderEngine.ViewMatrix, projection ?? RenderEngine.ProjectionMatrix,
+                world ?? RenderEngine.WorldMatrix, worldBounds, onScreen);
+
+            if (!onScreen)
+            {
+                // attached models (a guard's gun) still get recorded as shadow casters
+                foreach (var slot in slots.Values) slot.Draw(view, projection, world);
+                return;
+            }
 
             DrawModel(view, projection, world);
 
@@ -1163,6 +1206,149 @@ namespace Engine.Utils
             MainEngine.Instance.GraphicsDevice.RasterizerState = old;
             MainEngine.Instance.GraphicsDevice.DepthStencilState = oldDepth;
         }
+        /// <summary>
+        /// Draws the model again for one light: the additive interaction pass, or depth only into a
+        /// shadow map. Transparent and eye bodygroups are skipped (they keep the forward path).
+        /// </summary>
+        private Matrix[] lightPassBones;
+        private uint lightPassBonesFrame = uint.MaxValue;
+
+        internal void DrawLightPass(bool shadowDepth, Matrix view, Matrix projection, Matrix world,
+            RasterizerState rasterizer, RasterizerState noCullRasterizer)
+        {
+            if (Model == null || !Visible) return;
+
+            var gd = MainEngine.Instance.GraphicsDevice;
+            var fx = this.Shader;
+            fx.SetTechnique(shadowDepth ? "ShadowDepth" : "Interaction");
+
+            fx.Param("View").SetValue(view);
+            fx.Param("Projection").SetValue(projection);
+            fx.Param("cameraPos").SetValue(RenderEngine.CameraPosition);
+
+            if (skinned)
+            {
+                // the palette is the same for every light this frame: work it out once
+                if (lightPassBonesFrame != MainEngine.FrameCount || lightPassBones == null)
+                {
+                    lightPassBones = IsRagdoll ? ragdollCustomTransforms : animator?.GetFinalTransforms() ?? Model.BoneTransforms;
+                    lightPassBonesFrame = MainEngine.FrameCount;
+                }
+                if (lightPassBones != null) fx.Param("Bones").SetValue(lightPassBones);
+            }
+
+            foreach (var bodygroup in CollectionsMarshal.AsSpan(Model.Bodygroups))
+            {
+                if (hiddenBodygroups.Contains(bodygroup.Name)) continue;
+                if (bodygroup.IsEye && hasEyes && !shadowDepth) continue;
+
+                var (lodMesh, _, lodMorphTargets, lodHidden) = CLodResolver.Resolve(bodygroup, currentLodLevel);
+                if (lodHidden || lodMesh == null) continue;
+
+                var mat = GlobalMapData.LoadedMaterials[bodygroup.MaterialID];
+                if (mat.Transparent) continue;
+
+                bool useMorph = bodygroup.MorphApplicator != null && lodMorphTargets?.Count > 0;
+                Matrix bodygroupWorld = bodygroup.Offset * Transform * world;
+
+                fx.Param("World").SetValue(bodygroupWorld);
+                fx.Param("WorldInverseTranspose").SetValue(Matrix.CreateWorld(Vector3.Zero, bodygroupWorld.Forward, bodygroupWorld.Up));
+
+                if (!shadowDepth)
+                {
+                    fx.Param("MainTex").SetValue(mat.Texture ?? RenderEngine.WhiteTexture);
+                    fx.Param("SpecTex").SetValue(mat.Specular ?? RenderEngine.BlankSpecTexture);
+                    fx.Param("NormalTex").SetValue(mat.Normal ?? RenderEngine.FlatNormalTexture);
+                    fx.Param("AlphaClip").SetValue(mat.AlphaClip);
+                }
+
+                gd.RasterizerState = mat.NoCull ? noCullRasterizer : rasterizer;
+                fx.ApplyPass(0);
+
+                if (useMorph)
+                    bodygroup.MorphApplicator.Draw(gd, lodMesh.IndexBuffer);
+                else
+                    lodMesh.Draw();
+
+                Rendering.Lighting.LightingStats.CountDraw(shadowDepth);
+            }
+
+            // Slots record themselves when they are drawn, so they get their own light passes.
+        }
+
+        /// <summary>
+        /// The light-pass bodygroups of a rigid model as instanceable parts (mesh, material, world):
+        /// what DrawLightPass would draw, for ModelInstancing to draw many copies at once. False
+        /// (and nothing added) if the model can't be instanced: skinned, a custom shader, or a
+        /// morphing bodygroup; it then takes DrawLightPass.
+        /// </summary>
+        internal bool TryAddInstanceParts(Matrix world, bool shadowDepth, List<Rendering.Lighting.ModelInstancing.Part> into)
+        {
+            if (Model == null || !Visible) return true;   // DrawLightPass draws nothing either
+            if (skinned || !ReferenceEquals(Shader?.GLSLEffect, Rendering.Lighting.ModelInstancing.RigidShader?.GLSLEffect)) return false;
+
+            int start = into.Count;
+            foreach (var bodygroup in CollectionsMarshal.AsSpan(Model.Bodygroups))
+            {
+                if (hiddenBodygroups.Contains(bodygroup.Name)) continue;
+                if (bodygroup.IsEye && hasEyes && !shadowDepth) continue;
+
+                var (lodMesh, _, lodMorphTargets, lodHidden) = CLodResolver.Resolve(bodygroup, currentLodLevel);
+                if (lodHidden || lodMesh == null) continue;
+
+                var mat = GlobalMapData.LoadedMaterials[bodygroup.MaterialID];
+                if (mat.Transparent) continue;
+
+                if (bodygroup.MorphApplicator != null && lodMorphTargets?.Count > 0)
+                {
+                    into.RemoveRange(start, into.Count - start);
+                    return false;
+                }
+                into.Add(new Rendering.Lighting.ModelInstancing.Part
+                {
+                    Mesh = lodMesh,
+                    Material = bodygroup.MaterialID,
+                    World = bodygroup.Offset * Transform * world,
+                });
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Submits the model as a shadow caster only: it throws shadows from every light this frame
+        /// but isn't drawn in the view (a first-person player's own body). Attached slots follow.
+        /// Call it from OnBeforeRender: shadow maps are built at the first light flush, before
+        /// entities that render last (DeferRenderTillLast) are drawn.
+        /// </summary>
+        public void SubmitShadowOnly()
+        {
+            if (!Visible || Model == null) return;
+            meshBounds.Transformation = Transform;
+            Rendering.Lighting.InteractionRenderer.RecordModel(this, RenderEngine.ViewMatrix, RenderEngine.ProjectionMatrix,
+                RenderEngine.WorldMatrix, meshBounds.GetBoundingBox(), onScreen: false, shadowOnly: true);
+
+            foreach (var slot in slots.Values)
+            {
+                if (slot.attachParent != null && !string.IsNullOrEmpty(slot.attachmentName) && Model.ModelTransforms != null)
+                {
+                    var att = Model.AttachmentPoints?.Find(a => a.Name == slot.attachmentName);
+                    if (att != null) slot.Transform = att.GetTransform(Model.ModelTransforms) * Transform;
+                }
+                slot.SubmitShadowOnly();
+            }
+        }
+
+        /// <summary>True if the model animates (its shadow can never be cached).</summary>
+        internal bool IsAnimated => skinned;
+
+        /// <summary>
+        /// A model that stays where it is (a tree, a parked prop): its shadow goes in a light's cached
+        /// static layer with the world, redrawn only when the set of static casters near the light or
+        /// their transforms change, not every time something else moves past (the "sleeping" rule).
+        /// Clear it when the model starts to move. Animated models are never static.
+        /// </summary>
+        public bool StaticCaster;
+
         private void SetEyeShaderParams(ShaderHandle fx, Matrix? view = null, Matrix? projection = null, Matrix? world = null)
         {
             if (Model.ModelTransforms == null) return;
@@ -1275,6 +1461,15 @@ namespace Engine.Utils
                     Shader.Param("shine").SetValue(mat.Reflectivity);
                 }
                 Shader.Param("Transparent").SetValue(transparent);
+            }
+
+            if (Rendering.Lighting.InteractionRenderer.Enabled)
+            {
+                // Transparent surfaces can't take additive light passes: they use the forward lights.
+                fx.Param("realtimeLightCount").SetValue(transparent ? realtimeLightCountCache : 0);
+                fx.Param("realtimeLightPositions").SetValue(realtimeLightPositionsCache);
+                fx.Param("realtimeLightColors").SetValue(realtimeLightColorsCache);
+                fx.Param("realtimeLightSpotData").SetValue(realtimeLightSpotDataCache);
             }
 
             fx.RenderEachPass(() =>

@@ -10,6 +10,9 @@ namespace Microsoft.Xna.Framework.Graphics
     {
         public readonly int Program;
 
+        /// <summary>Chisel: the GLSLEffect whose uniforms this program last received (effects with the same sources share a program).</summary>
+        internal object LastGLSLEffect;
+
         private readonly Dictionary<string, int> _uniformLocations = new Dictionary<string, int>();
         private readonly Dictionary<int, ConstantBuffer> lastConstantBufferPerLocation = new Dictionary<int, ConstantBuffer>();
 

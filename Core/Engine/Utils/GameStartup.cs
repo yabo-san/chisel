@@ -98,7 +98,9 @@ public static class GameStartup
 
     static unsafe void ShowFatalError(Exception ex)
     {
-        if (Debugger.IsAttached)
+        // Always leave the error on stderr; automated runs (CHISEL_NO_FATAL_DIALOG=1) skip the modal box.
+        System.Console.Error.WriteLine(ex);
+        if (Debugger.IsAttached || Environment.GetEnvironmentVariable("CHISEL_NO_FATAL_DIALOG") == "1")
         {
             return;
         }

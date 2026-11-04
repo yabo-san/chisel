@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Placement marker for AI ground nodes. Editor only: it despawns at load and has no game function yet.")]
     public class GroundNode : WorldEntity
     {
         public GroundNode()

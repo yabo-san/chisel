@@ -133,6 +133,14 @@ public sealed class MonoGameControl : Control
         context.DrawImage(bitmap, new Rect(bitmap.Size), Bounds);
     }
 
+    /// <summary>Writes the last rendered frame as a PNG (the editor test driver's "shot").</summary>
+    public bool SaveFrame(string path)
+    {
+        if (bitmap is null) return false;
+        bitmap.Save(path);
+        return true;
+    }
+
     void RebuildSurface()
     {
         DisposeSurface();

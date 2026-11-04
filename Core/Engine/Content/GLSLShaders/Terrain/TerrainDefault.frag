@@ -81,7 +81,7 @@ void main()
     float w2 = clamp(dot(bumpNormal, normalize(B2)), 0.0, 1.0);
     float w3 = clamp(dot(bumpNormal, normalize(B3)), 0.0, 1.0);
 
-    vec3 lightmapColor = lm1 * w1 + lm2 * w2 + lm3 * w3;
+    vec3 lightmapColor = BakedLighting ? lm1 * w1 + lm2 * w2 + lm3 * w3 : AmbientLightColor;
 
     vec3 realtimeLit = ApplyRealtimeLights(lightmapColor, bumpNormal, WorldPos.xyz).xyz;
     vec4 finalColor = ApplyFog(vec4(ApplyLight(textureColor.rgb, realtimeLit), textureColor.a), WorldPos.xyz);

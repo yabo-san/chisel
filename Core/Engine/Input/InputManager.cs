@@ -47,19 +47,20 @@ public class InputBinding
         secondary = defaultSecondary;
     }
 
+    // In test mode every binding reads the script (ScriptInput), never the hardware.
     public float GetValue() =>
         (!MainEngine.IsPaused || ignorePause)
-            ? (primary.GetValue() + (secondary?.GetValue() ?? 0f))
+            ? (MainEngine.TestMode ? (ScriptInput.IsDown(Id) ? 1f : 0f) : primary.GetValue() + (secondary?.GetValue() ?? 0f))
             : 0f;
     public bool IsPressed() =>
         (!MainEngine.IsPaused || ignorePause) &&
-        (primary.IsPressed() || (secondary?.IsPressed() ?? false));
+        (MainEngine.TestMode ? ScriptInput.IsDown(Id) : primary.IsPressed() || (secondary?.IsPressed() ?? false));
     public bool HasBeenPressed() =>
         (!MainEngine.IsPaused || ignorePause) &&
-        (primary.HasBeenPressed() || (secondary?.HasBeenPressed() ?? false));
+        (MainEngine.TestMode ? ScriptInput.WasPressed(Id) : primary.HasBeenPressed() || (secondary?.HasBeenPressed() ?? false));
     public bool HasBeenReleased() =>
         (!MainEngine.IsPaused || ignorePause) &&
-        (primary.HasBeenReleased() || (secondary?.HasBeenReleased() ?? false));
+        (MainEngine.TestMode ? ScriptInput.WasReleased(Id) : primary.HasBeenReleased() || (secondary?.HasBeenReleased() ?? false));
 }
 public interface SingleInputBinding
 {

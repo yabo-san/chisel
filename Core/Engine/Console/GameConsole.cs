@@ -42,6 +42,7 @@ namespace Engine.Console
         internal void WriteDirect(string log, LogLevel level = LogLevel.Message, float startTime = 0f)
         {
             this.log.AppendLine(log);
+            System.Console.WriteLine(log);
             MainEngine.Instance.ConsoleWindow?.Append(log);
 
             recentLogs.Add((log, startTime, level));
@@ -62,9 +63,14 @@ namespace Engine.Console
         public List<(string log, float time, LogLevel level)> GetRecentLogs() => recentLogs;
         public void Execute(string input)
         {
-            string[] args = input.Trim().Split(' ');
+            // Commands and cvars register from static initialisers, which can run after the last sweep.
+            MainEngine.Instance?.EnsureCommandsUpdated();
 
-            string[] passArgs = args == null || args.Length <= 1 ? Array.Empty<string>() : input.Remove(0, args[0].Length + 1).Split(' ');
+            // Extra spaces (leading, or two in a row) must not turn into empty arguments.
+            string[] args = input.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (args.Length == 0) return;
+
+            string[] passArgs = args[1..];
 
             WriteDirect($"] {input}");
 

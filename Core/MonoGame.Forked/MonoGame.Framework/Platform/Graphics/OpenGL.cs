@@ -24,6 +24,7 @@ namespace MonoGame.OpenGL
     internal enum BufferUsageHint
     {
         StreamDraw = 0x88E0,
+        StreamRead = 0x88E1,
         StaticDraw = 0x88E4,
     }
 
@@ -94,11 +95,13 @@ namespace MonoGame.OpenGL
 
     internal enum ReadBufferMode
     {
+        None = 0,
         ColorAttachment0 = 0x8CE0,
     }
 
     internal enum DrawBufferMode
     {
+        None = 0,
         ColorAttachment0 = 0x8CE0,
     }
 
@@ -128,6 +131,7 @@ namespace MonoGame.OpenGL
     {
         VertexBufferObject = 0x8892,
         ElementBufferObject = 0x8893,
+        PixelPackBuffer = 0x88EB,
     }
 
     internal enum RenderbufferTarget
@@ -340,6 +344,7 @@ namespace MonoGame.OpenGL
         ColorAttachment0Ext = 0x8CE0,
         DepthAttachment = 0x8D00,
         StencilAttachment = 0x8D20,
+        DepthStencilAttachment = 0x821A,
         ColorAttachmentExt = 0x1800,
         DepthAttachementExt = 0x1801,
         StencilAttachmentExt = 0x1802,
@@ -429,6 +434,9 @@ namespace MonoGame.OpenGL
         Etc1 = 0x8D64,
         Srgb = 0x8C40,
         Srgb8Alpha8 = 0x8C43,
+        DepthComponent24 = 0x81A6,
+        DepthComponent32f = 0x8CAC,
+        Depth24Stencil8 = 0x88F0,
 
         // ETC2 RGB8A1
         Etc2Rgb8 = 0x9274,
@@ -447,6 +455,8 @@ namespace MonoGame.OpenGL
         CompressedTextureFormats = 0x86A3,
         Red = 0x1903,
         Rg = 0x8227,
+        DepthComponent = 0x1902,
+        DepthStencil = 0x84F9,
     }
 
     internal enum PixelType
@@ -461,6 +471,8 @@ namespace MonoGame.OpenGL
         Byte = 0x1400,
         UnsignedShort = 0x1403,
         UnsignedInt1010102 = 0x8036,
+        UnsignedInt = 0x1405,
+        UnsignedInt248 = 0x84FA,
     }
 
     internal enum PixelStoreParameter

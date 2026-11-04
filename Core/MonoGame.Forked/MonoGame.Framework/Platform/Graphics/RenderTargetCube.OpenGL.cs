@@ -64,6 +64,8 @@ namespace Microsoft.Xna.Framework.Graphics
         {
             if (!IsDisposed)
             {
+                depthTextureView?.Release();
+                depthTextureView = null;
                 if (GraphicsDevice != null)
                 {
                     Threading.BlockOnUIThread(DisposeAction, this);
@@ -82,8 +84,20 @@ namespace Microsoft.Xna.Framework.Graphics
                 glTarget = TextureTarget.Texture2D;
             }
 
+            // Owned by the render target: never deletes the GL texture itself.
             protected override void Dispose(bool disposing)
             {
+            }
+
+            /// <summary>Chisel: the owning target is going away; drop the shared GL name.</summary>
+            internal void Release()
+            {
+                if (GraphicsDevice != null)
+                {
+                    GraphicsDevice.Textures?.Forget(this);
+                    GraphicsDevice.VertexTextures?.Forget(this);
+                }
+                glTexture = -1;
             }
         }
     }

@@ -34,7 +34,7 @@ void main()
     vec3 diffuse;
     vec3 specular = CalculateCombinedLighting(WorldPos.xyz, N, V, specColor.r, specColor.g, diffuse);
 
-    vec3 ambient = EvaluateSH(indirectSH, N);
+    vec3 ambient = BakedLighting ? EvaluateSH(indirectSH, N) : AmbientLightColor;
     vec3 specTerm = specular * length(Color.xyz);
     vec3 lit = ApplyLight(texColor.rgb, diffuse + ambient) + specTerm;
 

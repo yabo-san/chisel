@@ -194,6 +194,7 @@ public class MapperView : IEditorScene
         entitySpriteIcons.Add("PointLight", host.Content.Load<Texture2D>("Graphics/plight"));
         entitySpriteIcons.Add("SpotLight", host.Content.Load<Texture2D>("Graphics/slight"));
         entitySpriteIcons.Add("DirectionalLight", host.Content.Load<Texture2D>("Graphics/dlight"));
+        entitySpriteIcons.Add("AmbientLight", entitySpriteIcons["PointLight"]);
         entitySpriteIcons.Add("Soundscape", host.Content.Load<Texture2D>("Graphics/soundscape"));
         entitySpriteIcons.Add("RelayEntity", host.Content.Load<Texture2D>("Graphics/relay"));
         entitySpriteIcons.Add("LogicCompare", host.Content.Load<Texture2D>("Graphics/compare"));
@@ -327,6 +328,7 @@ public class MapperView : IEditorScene
         defaultGridViewer.SetSpacing(Transformable.GridSize);
 
         ViewportManager.Recompute(targWidth, targHeight);
+        UpdateMapWarnings(delta);
 
         if (KeyboardManager.IsDown(Key.LeftCtrl) && KeyboardManager.IsPressed(Key.S) && MapTools.MapLoaded)
         {
@@ -365,6 +367,8 @@ public class MapperView : IEditorScene
             }
         }
         if (KeyboardManager.IsPressed(Key.B) && KeyboardManager.IsDown(Key.LeftCtrl)) { MapTools.BuildMap(KeyboardManager.IsDown(Key.LeftShift)); }
+        // Ctrl+R: compile, then run the game from the 3D camera's pose.
+        if (KeyboardManager.IsPressed(Key.R) && KeyboardManager.IsDown(Key.LeftCtrl)) { MapTools.BuildMap(true, atCamera: true); }
         if (KeyboardManager.IsPressed(Key.OemOpenBrackets)) { Transformable.GridSize /= 2f; Dispatcher.UIThread.Post(() => MainWindow.Instance.mapEditor.RefreshGridSize()); }
         if (KeyboardManager.IsPressed(Key.OemCloseBrackets)) { Transformable.GridSize *= 2f; Dispatcher.UIThread.Post(() => MainWindow.Instance.mapEditor.RefreshGridSize()); }
 
@@ -530,10 +534,14 @@ public class MapperView : IEditorScene
         wasMidDown = midDown;
     }
 
+    /// <summary>Frames drawn since the editor started (the test driver waits on it).</summary>
+    public static int FrameCount;
+
     public void Draw(GameTime gameTime)
     {
         if (!MainWindow.Instance.mapEditor.IsVisible) return;
 
+        FrameCount++;
         host.GraphicsDevice.Viewport = new Viewport(0, 0, targWidth, targHeight);
 
         float delta = (float)gameTime.ElapsedGameTime.TotalSeconds;
@@ -552,6 +560,7 @@ public class MapperView : IEditorScene
         }
 
         RefreshSavedFaceEdges();
+        EntityLinks.Rebuild();
 
         ViewportManager.UpdateMatrices(host.GraphicsDevice);
 
@@ -701,6 +710,8 @@ public class MapperView : IEditorScene
         DrawBrushEntityIndicators();
 
         DrawHintsText();
+        DrawAmbientLabels();
+        DrawLinkLabels();
 
         DrawLeakLine();
 
@@ -745,6 +756,7 @@ public class MapperView : IEditorScene
         Draw2DGrid(vp);
         Draw2DWireframes(vp);
         Draw2DEntities(vp);
+        Draw2DLinks(vp);
         Draw2DTerrain(vp);
     }
     void Draw2DWireframes(EditorViewport vp)
@@ -831,7 +843,7 @@ public class MapperView : IEditorScene
             {
                 Vector2 pos = ViewportManager.Rendering.WorldToLocal(ent.Position);
                 float w = vp.Zoom;
-                var color = isSelected ? SelectionColor : isHighlighted ? HighlightColor : Vector3.One;
+                var color = isSelected ? SelectionColor : isHighlighted ? HighlightColor : IsShootable(ent) ? ShootableColor.ToVector3() : Vector3.One;
                 SpriteBatch.Draw(sprite, new RectangleF(pos - Vector2.One * w * 0.5f, Vector2.One * w).ToRectangle(), new Color(color.X, color.Y, color.Z, 0.2f));
             }
 
@@ -840,6 +852,10 @@ public class MapperView : IEditorScene
             {
                 entityLines.Add(new VertexPositionColor(point.Position + p, isSelected ? new Color(SelectionColor) : isHighlighted ? new Color(HighlightColor) : c));
             }
+
+            // The same gizmo as the 3D view (light radius, cone, hit sphere); the ortho matrices project it.
+            var gizmo = GizmoLines(ent, CreateVisualizer(ent), isSelected || isHighlighted);
+            if (gizmo != null) entityLines.AddRange(gizmo);
             entityLines.Add(new VertexPositionColor(p - vp.RightAxis * s, c));
             entityLines.Add(new VertexPositionColor(p + vp.RightAxis * s, c));
             entityLines.Add(new VertexPositionColor(p - vp.UpAxis * s, c));
@@ -956,12 +972,13 @@ public class MapperView : IEditorScene
         bool drawAnchor = Toolbelt.SelectedObjects.Count > 0 && (Toolbelt.SelectedObjects[0] is not EntityMoveable || Toolbelt.SelectedObjects.Count > 1);
         GizmoRotate.Draw(host.GraphicsDevice, BasicEffect, drawAnchor);
     }
-    void DrawEntityVisualizer(EntityReference ent)
+    // Instantiates the class's EntityVisualize gizmo with the entity's property values filled in.
+    EntityVisualizer CreateVisualizer(EntityReference ent)
     {
-        if (!GlobalEditorData.RegisteredEntityMeta.TryGetValue(ent.EntityName, out var meta) || meta.Visualizer is not { } binding) return;
+        if (!GlobalEditorData.RegisteredEntityMeta.TryGetValue(ent.EntityName, out var meta) || meta.Visualizer is not { } binding) return null;
 
         var visualizer = VisualizerRegistry.Create(binding.VisualizerType);
-        if (visualizer == null) return;
+        if (visualizer == null) return null;
 
         if (!visualizerFieldCache.TryGetValue(visualizer.GetType(), out var fields))
         {
@@ -985,6 +1002,12 @@ public class MapperView : IEditorScene
                     field.SetValue(visualizer, parsed);
             }
         }
+        return visualizer;
+    }
+    // 3D only: sprite and model visualizers, then the line gizmo.
+    void DrawEntityVisualizer(EntityReference ent, bool emphasized)
+    {
+        var visualizer = CreateVisualizer(ent);
         if (visualizer is SpriteVisualizer sv)
         {
             DrawSpriteVisualizer(ent, sv);
@@ -1004,26 +1027,60 @@ public class MapperView : IEditorScene
             return;
         }
 
-        var fwd = Matrix.CreateFromYawPitchRoll(MathHelper.ToRadians(ent.SpawnRotation.X), MathHelper.ToRadians(ent.SpawnRotation.Y), MathHelper.ToRadians(ent.SpawnRotation.Z));
-
-        VertexPositionColor[] lines = visualizer switch
-        {
-            SphereVisualizer s => GizmoShapes.WireSphere(ent.Position, s.Radius, s.Color),
-            ConeVisualizer c => GizmoShapes.WireCone(ent.Position, -fwd.Forward, c.Length, c.Angle, c.Color),
-            ArrowVisualizer a => GizmoShapes.WireArrow(ent.Position, a.Direction, a.Length, a.Color),
-            _ => null
-        };
-        if (lines == null || lines.Length < 2) return;
+        var lines = GizmoLines(ent, visualizer, emphasized);
+        if (lines == null) return;
 
         BasicEffect.World = Matrix.Identity;
         BasicEffect.VertexColorEnabled = true;
-        BasicEffect.Alpha = 0.3f;
+        BasicEffect.DiffuseColor = Vector3.One;
+        host.GraphicsDevice.BlendState = BlendState.AlphaBlend;
         foreach (var pass in BasicEffect.CurrentTechnique.Passes)
         {
             pass.Apply();
             host.GraphicsDevice.DrawUserPrimitives(PrimitiveType.LineList, lines, 0, lines.Length / 2);
         }
-        BasicEffect.Alpha = 1f;
+        host.GraphicsDevice.BlendState = BlendState.Opaque;
+    }
+    static readonly Color ShootableColor = new Color(255, 96, 32);
+    static bool IsLightClass(string classname) => LightClasses.Contains(classname);
+    /// <summary>Shootable lamps (the water-arrow analogue) are marked so the mapper sees which lights a player can kill.</summary>
+    static bool IsShootable(EntityReference ent)
+    {
+        var raw = ent.Properties?.FirstOrDefault(p => p.Name == "Shootable").Value;
+        return raw == "1" || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
+    }
+    /// <summary>
+    /// World-space lines for an entity's gizmo, usable by any viewport: the EntityVisualize sphere,
+    /// cone or arrow (faint unless the entity is selected or highlighted), plus, on a shootable
+    /// lamp, its Hit Radius sphere in the shootable colour. Light gizmos obey Toolbelt.ShowLightGizmos.
+    /// Returns null when there is nothing to draw.
+    /// </summary>
+    VertexPositionColor[] GizmoLines(EntityReference ent, EntityVisualizer visualizer, bool emphasized)
+    {
+        bool isLight = IsLightClass(ent.EntityName);
+        if (isLight && !Toolbelt.ShowLightGizmos) return null;
+
+        var fwd = Matrix.CreateFromYawPitchRoll(MathHelper.ToRadians(ent.SpawnRotation.X), MathHelper.ToRadians(ent.SpawnRotation.Y), MathHelper.ToRadians(ent.SpawnRotation.Z));
+        byte alpha = (byte)(emphasized ? 255 : 90);
+
+        VertexPositionColor[] lines = visualizer switch
+        {
+            // The main ambient covers the map; its Range means nothing.
+            SphereVisualizer when ent.EntityName == "AmbientLight" && ent.Name == AmbientWorldName => null,
+            SphereVisualizer s => GizmoShapes.WireSphere(ent.Position, s.Radius, new Color(s.Color, alpha)),
+            ConeVisualizer c => GizmoShapes.WireCone(ent.Position, -fwd.Forward, c.Length, c.Angle, new Color(c.Color, alpha)),
+            ArrowVisualizer a => GizmoShapes.WireArrow(ent.Position, a.Direction, a.Length, new Color(a.Color, alpha)),
+            _ => null
+        };
+
+        if (isLight && IsShootable(ent))
+        {
+            float hitRadius = EntityTools.GetFloatProperty(ent, "Hit Radius", 0.25f);
+            var hit = GizmoShapes.WireSphere(ent.Position, hitRadius, ShootableColor);
+            lines = lines == null ? hit : lines.Concat(hit).ToArray();
+        }
+
+        return lines == null || lines.Length < 2 ? null : lines;
     }
     void DrawSpriteVisualizer(EntityReference ent, SpriteVisualizer sv)
     {
@@ -1059,35 +1116,77 @@ public class MapperView : IEditorScene
         }
         return raw;
     }
-    // Draws a line from every entity with an [AutoConnectOnDuplicate] "next" property to whatever it targets.
+    // Every link (Next chains, EntityTarget keys, I/O outputs, Move Parent) as an arrowed line,
+    // on top of the world so the chain reads through walls. See Utils/EntityLinks.cs.
     void DrawEntityLinks()
     {
+        if (!Toolbelt.ShowLinks || EntityLinks.Links.Count == 0) return;
+
+        var lines = EntityLinks.Lines(Matrix.Invert(Viewport3DCamera.viewMatrix).Forward);
+        if (lines.Length < 2) return;
+
+        BasicEffect.World = Matrix.Identity;
         BasicEffect.DiffuseColor = Vector3.One;
         BasicEffect.Alpha = 1f;
         BasicEffect.VertexColorEnabled = true;
-
-        foreach (var ent in MapTools.Entities)
+        host.GraphicsDevice.DepthStencilState = DepthStencilState.None;
+        foreach (var pass in BasicEffect.CurrentTechnique.Passes)
         {
-            if (ent.IsBrushEntity) continue;
-            if (!GlobalEditorData.RegisteredEntityMeta.TryGetValue(ent.EntityName, out var meta) || meta.Link is not { } link) continue;
+            pass.Apply();
+            host.GraphicsDevice.DrawUserPrimitives(PrimitiveType.LineList, lines, 0, lines.Length / 2);
+        }
+        host.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+        BasicEffect.VertexColorEnabled = false;
+    }
+    void Draw2DLinks(EditorViewport vp)
+    {
+        if (!Toolbelt.ShowLinks || EntityLinks.Links.Count == 0) return;
 
-            var targetName = ent.Properties?.FirstOrDefault(p => p.Name == link.Next).Value;
-            if (string.IsNullOrEmpty(targetName)) continue;
+        var lines = EntityLinks.Lines(Vector3.Cross(vp.RightAxis, vp.UpAxis));
+        if (lines.Length < 2) return;
 
-            var target = MapTools.Entities.FirstOrDefault(o => o.Name == targetName && !o.IsBrushEntity);
-            if (target == null) continue;
-
-            if (VisGroupManager.IsEntityHidden(ent) || VisGroupManager.IsEntityHidden(target)) continue;
-
-            var lines = new[] { new VertexPositionColor(ent.Position, Color.Goldenrod), new VertexPositionColor(target.Position, Color.Goldenrod) };
-            BasicEffect.World = Matrix.Identity;
-            foreach (var pass in BasicEffect.CurrentTechnique.Passes)
-            {
-                pass.Apply();
-                host.GraphicsDevice.DrawUserPrimitives(PrimitiveType.LineList, lines, 0, 1);
-            }
+        BasicEffect.VertexColorEnabled = true;
+        foreach (var pass in BasicEffect.CurrentTechnique.Passes)
+        {
+            pass.Apply();
+            host.GraphicsDevice.DrawUserPrimitives(PrimitiveType.LineList, lines, 0, lines.Length / 2);
         }
         BasicEffect.VertexColorEnabled = false;
+    }
+    // 3D: what a link is, at its middle, for the hovered link and the links of selected entities.
+    void DrawLinkLabels()
+    {
+        if (!Toolbelt.ShowLinks || EntityLinks.Links.Count == 0) return;
+
+        var selected = new HashSet<EntityReference>();
+        foreach (var obj in Toolbelt.SelectedObjects)
+        {
+            if (obj is EntityMoveable em && em.entity >= 0) selected.Add(MapTools.Entities[em.entity]);
+            else if (obj is BrushMoveable bm && MapTools.GetOwningEntity(bm.brush) is { } owner) selected.Add(owner);
+        }
+
+        SpriteBatch.Begin(blendState: BlendState.NonPremultiplied);
+        var font = FontSystem.GetFont(9);
+        for (int i = 0; i < EntityLinks.Links.Count; i++)
+        {
+            var link = EntityLinks.Links[i];
+            bool hovered = i == EntityLinks.Highlighted;
+            if (!hovered && !selected.Contains(link.From) && !selected.Contains(link.To)) continue;
+
+            var mid = (link.A + link.B) * 0.5f;
+            var pos = host.GraphicsDevice.Viewport.Project(mid, Viewport3DCamera.projectionMatrix, Viewport3DCamera.viewMatrix, Viewport3DCamera.worldMatrix);
+            if (pos.Z > 1) continue;
+
+            string text = hovered ? $"{link.Label}: {link.From.Name} > {link.To.Name}" : link.Label;
+            var size = font.MeasureString(text);
+            var at = new Vector2(pos.X - size.X * 0.5f, pos.Y - size.Y * 0.5f);
+            SpriteBatch.FillRectangle(at - new Vector2(3, 2), new SizeF(size.X + 6, size.Y + 4), new Color(Color.Black, 0.6f));
+            SpriteBatch.DrawString(font, text, at, hovered ? Color.White : EntityLinks.ColorFor(link.Kind), effect: FontSystemEffect.Stroked, effectAmount: 1);
+        }
+        SpriteBatch.End();
+        host.GraphicsDevice.RasterizerState = worldRasterizer;
+        host.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+        host.GraphicsDevice.BlendState = BlendState.AlphaBlend;
     }
     void DrawHints()
     {
@@ -1190,6 +1289,58 @@ public class MapperView : IEditorScene
         host.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
         host.GraphicsDevice.BlendState = BlendState.AlphaBlend;
     }
+    // The main ambient is just an AmbientLight named ambient_world (Engine AmbientLighting.cs), so
+    // name every AmbientLight in the 3D view; the main one reads "ambient_world".
+    void DrawAmbientLabels()
+    {
+        SpriteBatch.Begin(blendState: BlendState.NonPremultiplied);
+        var font = FontSystem.GetFont(10);
+        foreach (var ent in MapTools.Entities)
+        {
+            if (ent.EntityName != "AmbientLight" || VisGroupManager.IsEntityHidden(ent)) continue;
+
+            var pos = host.GraphicsDevice.Viewport.Project(ent.Position + Vector3.Up * 0.4f, Viewport3DCamera.projectionMatrix, Viewport3DCamera.viewMatrix, Viewport3DCamera.worldMatrix);
+            if (pos.Z > 1) continue;
+
+            float dst = Vector3.Distance(Viewport3DCamera.position, ent.Position);
+            if (dst > 48f) continue;
+
+            bool isMain = ent.Name == AmbientWorldName;
+            string text = string.IsNullOrEmpty(ent.Name) ? "AmbientLight (unnamed)" : ent.Name;
+            var size = font.MeasureString(text);
+            var at = new Vector2(pos.X - size.X * 0.5f, pos.Y);
+            SpriteBatch.FillRectangle(at - new Vector2(3, 2), new SizeF(size.X + 6, size.Y + 4), new Color(Color.Black, 0.5f));
+            SpriteBatch.DrawString(font, text, at, isMain ? Color.White : Color.LightGray, effect: FontSystemEffect.Stroked, effectAmount: 1);
+        }
+        SpriteBatch.End();
+        host.GraphicsDevice.RasterizerState = worldRasterizer;
+        host.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
+        host.GraphicsDevice.BlendState = BlendState.AlphaBlend;
+    }
+    const string AmbientWorldName = "ambient_world";
+    static readonly string[] LightClasses = { "PointLight", "SpotLight", "DirectionalLight", "AmbientLight" };
+    string lastMapWarning;
+    float mapWarningTimer;
+    // Map checks that a mapper should see at a glance, shown in the status bar. Today: a lit map
+    // with no main ambient (an AmbientLight named ambient_world).
+    void UpdateMapWarnings(float delta)
+    {
+        mapWarningTimer -= delta;
+        if (mapWarningTimer > 0) return;
+        mapWarningTimer = 0.5f;
+
+        string warning = "";
+        if (MapTools.MapLoaded && MapTools.Entities != null)
+        {
+            bool anyLight = MapTools.Entities.Any(e => LightClasses.Contains(e.EntityName));
+            bool hasMainAmbient = MapTools.Entities.Any(e => e.EntityName == "AmbientLight" && e.Name == AmbientWorldName);
+            if (anyLight && !hasMainAmbient)
+                warning = $"No {AmbientWorldName}: the map has lights but no main ambient (an AmbientLight named {AmbientWorldName}).";
+        }
+        if (warning == lastMapWarning) return;
+        lastMapWarning = warning;
+        Dispatcher.UIThread.Post(() => MainWindow.Instance.mapEditor.SetMapWarning(warning));
+    }
     static List<string> WrapText(SpriteFontBase font, string text, float maxWidth)
     {
         var lines = new List<string>();
@@ -1238,10 +1389,10 @@ public class MapperView : IEditorScene
             var sprite = IconFor(ent.EntityName);
             if (sprite != null)
             {
-                DrawBillSprite(sprite, ent.Position);
+                DrawBillSprite(sprite, ent.Position, tint: IsShootable(ent) ? ShootableColor : Color.White);
             }
 
-            DrawEntityVisualizer(ent);
+            DrawEntityVisualizer(ent, isSelected || isHighlighted);
 
             if (ent.EntityName == "EnvDecal")
             {
@@ -1729,17 +1880,18 @@ public class MapperView : IEditorScene
     }
     public void LoadAllExternalGameData()
     {
+        // Stale or missing Data/ (the game only writes it on -compile): regenerate before reading.
+        EntityDataRefresher.EnsureFresh();
+
         var index = EntityDataIndex.Read(GlobalEditorData.EDSFile);
 
         MaterialLoader.MountMaterials(index.MaterialsPath);
         GlobalMapData.MaterialNameToIndex = new Dictionary<string, int>();
 
-        GlobalEditorData.RegisteredClassnames = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(index.ClassnamesPath)).Order().ToArray();
+        ReadEntityMetadata(index);
 
         GlobalEditorData.ContentPath = index.ContentPath;
         host.Content.RootDirectory = GlobalEditorData.ContentPath;
-
-        GlobalEditorData.RegisteredEntityMeta = JsonConvert.DeserializeObject<Dictionary<string, EntityClassMetadata>>(File.ReadAllText(index.MetadataPath));
 
         for (int i = 0; i < GlobalMapData.LoadedMaterials.Length; i++)
         {
@@ -1752,6 +1904,18 @@ public class MapperView : IEditorScene
                 GlobalMapData.LoadedMaterials[i].Specular = host.Content.Load<Texture2D>($"{GlobalMapData.LoadedMaterials[i].SpecularName}");
         }
         //RokMessages.Append("{ Rockwall : Internal System }" + $" Loaded Materials OK!");
+    }
+    static void ReadEntityMetadata(EntityDataIndex index)
+    {
+        GlobalEditorData.RegisteredClassnames = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(index.ClassnamesPath)).Order().ToArray();
+        GlobalEditorData.RegisteredEntityMeta = JsonConvert.DeserializeObject<Dictionary<string, EntityClassMetadata>>(File.ReadAllText(index.MetadataPath));
+        boundsCache.Clear();
+        ArchetypeData.Load(index.MetadataPath);   // the game's presets, Data/archetypes.json (ArchetypeData.cs)
+    }
+    /// <summary>Re-reads the class list and metadata after the game's Data/ was regenerated.</summary>
+    public static void ReloadEntityMetadata()
+    {
+        ReadEntityMetadata(EntityDataIndex.Read(GlobalEditorData.EDSFile));
     }
     public static async void OpenEntityInspector(IEnumerable<EntityReference> entities)
     {

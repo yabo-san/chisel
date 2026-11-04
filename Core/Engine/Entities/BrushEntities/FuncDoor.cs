@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Brush door: opens and closes on the Open/Close inputs, or on Use when Open on Use is set.")]
 [ExposeEntityProperty("Open on Use", Rockwall.EntityPropertyType.Bool, "If true, the Use input will fire Open and Close when appropriate.")]
 [RegisterEntityInputs("Open","Close","Use")]
 public class FuncDoor : BrushEntity
@@ -24,12 +24,20 @@ public class FuncDoor : BrushEntity
         RegisterInputLocally("Use", (s,e) => door.Use());
     }
 
+    /// <summary>Open, or opening: set by its inputs. Sound propagation and AI read it.</summary>
+    public bool IsOpen => ((FuncDoorController)Controller).IsOpen;
+    /// <summary>How far open, 0 (closed) .. 1 (at its open angle).</summary>
+    public float OpenFraction => ((FuncDoorController)Controller).OpenFraction;
+
     internal class FuncDoorController : EntityController
     {
         [SaveValue("cur_rot")] float currentRotation;
         [SaveValue("targ_rot")] float targetRotation;
         [SaveValue("base_rot")] float? baseRotation;
         [SaveValue("opened")] bool isOpen;
+
+        public bool IsOpen => isOpen;
+        public float OpenFraction => MathHelper.Clamp(MathF.Abs(currentRotation) / 90f, 0f, 1f);
 
         public override void OnDespawn()
         {

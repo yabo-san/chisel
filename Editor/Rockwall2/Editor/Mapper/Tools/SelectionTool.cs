@@ -185,6 +185,19 @@ namespace Rockwall2.Tools
             {
                 Toolbelt.HighlightedObject = new HintMoveable(hintHit.hint);
                 worldPos = ray.Position + ray.Direction * hintHit.distance;
+                minDist = hintHit.distance;
+            }
+
+            // Links are drawn over the world, so they pick over brushes too; about a 1-degree tolerance.
+            EntityLinks.Highlighted = -1;
+            if (Toolbelt.ShowLinks && Toolbelt.HighlightedObject is not EntityMoveable and not HintMoveable)
+            {
+                int linkHit = EntityLinks.Raycast(ray, t => 0.012f * t, out _);
+                if (linkHit != -1)
+                {
+                    EntityLinks.Highlighted = linkHit;
+                    Toolbelt.HighlightedObject = null;
+                }
             }
 
             if (!KeyboardManager.IsDown(Key.Space))
@@ -550,6 +563,19 @@ namespace Rockwall2.Tools
             {
                 Toolbelt.HighlightedObject = new EntityMoveable(entHit.entity);
                 worldPos = ray.Position + ray.Direction * entHit.distance;
+            }
+
+            // A link within a few pixels, when no entity is under the mouse.
+            EntityLinks.Highlighted = -1;
+            if (Toolbelt.ShowLinks && Toolbelt.HighlightedObject is not EntityMoveable)
+            {
+                float tolerance = 4f / vp.Zoom;
+                int linkHit = EntityLinks.Raycast(ray, _ => tolerance, out _);
+                if (linkHit != -1)
+                {
+                    EntityLinks.Highlighted = linkHit;
+                    Toolbelt.HighlightedObject = null;
+                }
             }
 
             if (KeyboardManager.IsPressed(Key.Right))
@@ -1074,7 +1100,12 @@ namespace Rockwall2.Tools
 
         void HandleSelection()
         {
-            if (Toolbelt.HighlightedObject is null) return;
+            if (Toolbelt.HighlightedObject is null)
+            {
+                if (EntityLinks.Highlighted >= 0 && EntityLinks.Highlighted < EntityLinks.Links.Count)
+                    SelectLinkEnds(EntityLinks.Links[EntityLinks.Highlighted]);
+                return;
+            }
 
             if (!KeyboardManager.IsDown(Key.LeftCtrl)) Toolbelt.SelectedObjects.Clear();
 
@@ -1161,6 +1192,14 @@ namespace Rockwall2.Tools
                 GizmoRotate.ResetPivot();
             }
 
+            TextureSettingsWindow.Instance?.UpdateValues();
+        }
+
+        // Clicking a link selects both of its ends, so the chain can be inspected from either side.
+        void SelectLinkEnds(EntityLink link)
+        {
+            EntityLinks.SelectEnds(link, additive: KeyboardManager.IsDown(Key.LeftCtrl));
+            GizmoRotate.ResetPivot();
             TextureSettingsWindow.Instance?.UpdateValues();
         }
 

@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Engine.Entities;
-[EntityDescriptor]
+[EntityDescriptor("Plays Sound Name (a sound script or a file) on Play, from here or from Position Override.")]
 [ExposeEntityProperty("Sound Name", Rockwall.EntityPropertyType.String, "Either the name of a soundscript, or a path to a sound file.")]
 [ExposeEntityPropertyTarget("Position Override", "Blank for none. Set to an entity to use that entity's position as the origin for the sound.")]
 [ExposeEntityPropertyEnum("3D Override", "How 3D this sound should be. No Override will use the setting set by the soundscript.","General", "No Override", "Force 3D", "Force Non-3D")]

@@ -5,6 +5,7 @@ using Engine.Conditions;
 using Engine.Console;
 using Engine.Entities;
 using Engine.Input;
+using Engine.Network;
 using Engine.Physics;
 using Engine.Rendering;
 using Engine.SaveSystem;
@@ -74,10 +75,18 @@ namespace Engine
         public bool IsLoading;
         protected float timeScale, desiredTimeScale = 1;
         public int PostLoadFrameSleep;
+        /// <summary>Dev/test runs turn this off so the game keeps running in the background.</summary>
+        public static bool PauseOnFocusLoss = true;
         public static bool IsPaused = false, IsConsoleOpen = false, DisableLight = false, ShowLightmap = false, DefaultCursorLockState = true;
         public static bool PauseWhenMenusOpen = true;
         public static bool IsCursorLocked = true;
         public static bool RawInput = false;
+        /// <summary>
+        /// Scripted test run: no keyboard, mouse or gamepad is read (bindings come from
+        /// <see cref="Input.ScriptInput"/>), the cursor is never captured or moved, and the game
+        /// keeps running at full speed when it isn't focused.
+        /// </summary>
+        public static bool TestMode;
         private bool willMapBeLoaded = false;
         public bool IsMapLoaded;
         public string ActiveMapPath;
@@ -95,12 +104,21 @@ namespace Engine
             set
             {
                 isFullscreen = value;
+                // Legacy windowedMode toggle: off = the fullscreen kind (borderless by default).
+                if (!RenderEngine.WindowModeFromCommandLine)
+                {
+                    if (!value) RenderEngine.WindowMode = RenderEngine.WindowModes.Windowed;
+                    else if (RenderEngine.WindowMode == RenderEngine.WindowModes.Windowed) RenderEngine.WindowMode = RenderEngine.WindowModes.Borderless;
+                }
                 RenderEngine.RebuildDisplay();
             }
         }
 
         public static float PreviousFrameDelta;
         public static uint FrameCount;
+        /// <summary>Update by phase (Stopwatch ticks, running), for perf windows: entities, physics, the rest of the world, game components.</summary>
+        public static readonly long[] UpdatePhaseTicks = new long[4];
+        public static readonly string[] UpdatePhaseNames = { "entities", "physics", "world", "components" };
         public static MainEngine Instance { get; protected set; }
 
         public float Timescale => timeScale;
@@ -120,13 +138,6 @@ namespace Engine
             get;
             private set;
         } = new();
-
-        public const int MaxRealtimeLights = 8;
-        public static FixedList<Light> CurrentRealtimeLights = new FixedList<Light>(MaxRealtimeLights, true);
-        public static Vector4[] ShaderRealtimeLightPositions;
-        public static Vector4[] ShaderRealtimeLightColors;
-        public static Vector4[] ShaderRealtimeLightSpotData;
-        public static int ShaderRealtimeLightCount;
 
         public static bool LoadedMapHasVis;
 
@@ -327,6 +338,7 @@ namespace Engine
             FullPath = Path.GetFullPath(Content.RootDirectory);
 
             Console = new GameConsole();
+            Net.Init();
 
             if (!Foundation.Init())
             {
@@ -341,12 +353,48 @@ namespace Engine
             SoundScriptManager.LoadAll($"{FullPath}/Scripts/sound");
             SoundscapeManager.LoadAll($"{FullPath}/Scripts/soundscape");
         }
+        /// <summary>
+        /// Launch args for where the window goes: -display &lt;n|WxH|crt|name&gt; picks the monitor,
+        /// -windowmode windowed|borderless|exclusive the mode. Returns false (after printing the
+        /// displays) when a requested display isn't connected.
+        /// </summary>
+        protected bool ApplyDisplayArgs(string defaultDisplay = null)
+        {
+            var args = Environment.GetCommandLineArgs();
+            string spec = defaultDisplay;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == "-display") spec = args[i + 1];
+                if (args[i] == "-windowmode" && Enum.TryParse(args[i + 1], true, out RenderEngine.WindowModes m))
+                {
+                    RenderEngine.WindowMode = m;
+                    RenderEngine.WindowModeFromCommandLine = true;
+                }
+            }
+            if (spec == null) return true;
+            int index = SDLDisplay.Find(spec);
+            if (index < 0)
+            {
+                System.Console.Error.WriteLine($"Display '{spec}' not found. Connected displays:\n{SDLDisplay.Describe()}");
+                return false;
+            }
+            RenderEngine.TargetDisplay = index;
+            RenderEngine.WindowModeFromCommandLine = true;
+            if (!Environment.GetCommandLineArgs().Contains("-windowmode")) RenderEngine.WindowMode = RenderEngine.WindowModes.Borderless;
+            return true;
+        }
+
+        /// <summary>Display spec used when no -display is given (the test driver defaults to the CRT).</summary>
+        protected virtual string DefaultDisplaySpec => null;
+
         protected override void Initialize()
         {
+            if (!Engine.Rendering.DisplaySelect.ReadArgs()) { Exit(); Environment.Exit(2); }   // -display
             AspectRatio = (float)Width / Height;
 
             GameSettings.Settings.Add("resScale", (double)ResolutionScalar);
-            GameSettings.Settings.Add("aaMode", (Int64)2);
+            GameSettings.Settings.Add("aaMode", (Int64)0);
+            GameSettings.Settings.Add("renderRes", (Int64)768);
             GameSettings.Settings.Add("screenSize", (Int64)(RenderEngine.ValidDisplayModes.FindIndex(e => e == GraphicsDevice.DisplayMode)));
 
             GameSettings.Settings.Add("shadowQual", (Int64)2);
@@ -357,6 +405,7 @@ namespace Engine
 
             GameSettings.Settings.Add("verticalSync", false);
             GameSettings.Settings.Add("windowedMode", false);
+            GameSettings.Settings.Add("windowMode", (Int64)(int)RenderEngine.WindowModes.Borderless);
 
             GameSettings.Settings.Add("rawInput", true);
 
@@ -404,10 +453,6 @@ namespace Engine
 
             LoadMenu = new SaveViewMenu();
             SaveMenu = new SaveViewMenu();
-
-            ShaderRealtimeLightPositions = new Vector4[MaxRealtimeLights];
-            ShaderRealtimeLightColors = new Vector4[MaxRealtimeLights];
-            ShaderRealtimeLightSpotData = new Vector4[MaxRealtimeLights];
 
             Window.ClientSizeChanged += (s,arg) =>
             {
@@ -481,7 +526,8 @@ namespace Engine
             switch(arg1)
             {
                 default: break;
-                case "aaMode":  RenderEngine.ChangeAAMode(true,(int)Convert.ChangeType(arg2, typeof(int))); break;
+                case "aaMode":  RenderEngine.ChangeAAMode(false, 0); break;
+                case "renderRes": RenderEngine.ChangeRenderResolution((int)Convert.ChangeType(arg2, typeof(int))); break;
                 case "resScale":  ResolutionScalar = (float)Convert.ChangeType(arg2, typeof(float)); break;
                 case "masterVol":  SoundDevice.Device.SoundLevels[SoundCategory.Master] = (float)Convert.ChangeType(arg2, typeof(float)); break;
                 case "sfxVol":     SoundDevice.Device.SoundLevels[SoundCategory.SFX] = (float)Convert.ChangeType(arg2, typeof(float)); break;
@@ -491,7 +537,8 @@ namespace Engine
                 case "shaderQual": RenderEngine.ChangeShaderQuality((QualityLevel)Convert.ChangeType(arg2, typeof(int))); break;
                 case "textureQual": RenderEngine.ChangeTextureQuality((QualityLevel)Convert.ChangeType(arg2, typeof(int))); break;
                 case "verticalSync": RenderEngine.ChangeVsync((bool)arg2); break;
-                case "windowedMode": IsFullscreen = !(bool)Convert.ChangeType(arg2,typeof(bool)); break;
+                case "windowedMode": if ((bool)Convert.ChangeType(arg2, typeof(bool))) IsFullscreen = false; break;
+                case "windowMode": RenderEngine.ChangeWindowMode((RenderEngine.WindowModes)(int)Convert.ChangeType(arg2, typeof(int))); break;
                 case "cursorWarp": RawInput = (bool)Convert.ChangeType(arg2,typeof(bool)); break;
             }
         }
@@ -508,6 +555,8 @@ namespace Engine
             using (RenderTimings.Section(TimingSection.Update))
             {
                 FrameCount++;
+
+                Net.Poll();
 
                 if (loadingException != null)
                 {
@@ -530,6 +579,7 @@ namespace Engine
                 {
                     PreviousFrameDelta = (float)gameTime.ElapsedGameTime.TotalSeconds;
                     base.Update(gameTime);
+                    Net.LateUpdate();
                     return;
                 }
 
@@ -553,7 +603,8 @@ namespace Engine
                     PreviousFrameDelta = 0;
                 }
 
-                timeScale = IsPaused ? 0 : desiredTimeScale;
+                // A shared world never pauses for one player's menu.
+                timeScale = IsPaused && !Net.Active ? 0 : desiredTimeScale;
                 SoundDevice.Device.TimeScale = timeScale;
 
                 if (PauseWhenMenusOpen)
@@ -579,7 +630,7 @@ namespace Engine
 
                     if (IsPaused) UnlockMouse(); else SetMouseToDefaultLockState();
                 }
-                if (!IsActive && !IsPaused && IsMapLoaded)
+                if (!IsActive && !IsPaused && IsMapLoaded && PauseOnFocusLoss && !Net.Active)
                 {
                     IsPaused = true;
                     UnlockMouse();
@@ -604,7 +655,7 @@ namespace Engine
                     ConsoleWindow.EnsureConsoleOnTop();
                 }
 
-                if (IsActive)
+                if (IsActive && !TestMode)
                 {
                     BetterMouse.GetState(false);
                     KeyboardManager.GetState();
@@ -623,16 +674,24 @@ namespace Engine
                     }
                 }
 
+                long ut = System.Diagnostics.Stopwatch.GetTimestamp();
+                void UPhase(int i) { long n = System.Diagnostics.Stopwatch.GetTimestamp(); UpdatePhaseTicks[i] += n - ut; ut = n; }
+                Net.PreUpdate();
                 EntityManager.UpdateEntities(gameTime);
+                UPhase(0);
                 PhysicsEngine.Update();
+                UPhase(1);
                 EntityManager.PostUpdateEntities(gameTime);
+                Net.LateUpdate();
                 ParticleManager.UpdateSystems();
 
                 DebugDraw.Update(PreviousFrameDelta);
 
                 SoundscapeManager.Update(PreviousFrameDelta, SoundDevice.Device.ListenerPosition);
+                UPhase(2);
 
                 base.Update(gameTime);
+                UPhase(3);
 
                 if (GraphicsDevice.Viewport.Width != Gum.CanvasWidth)
                     Gum.CanvasWidth = GraphicsDevice.Viewport.Width;
@@ -660,38 +719,9 @@ namespace Engine
         protected void PrepWorldRender()
         {
             RenderEngine.PrepareRenderEngine();
-            var vals = CurrentRealtimeLights.GetValues();
-            ShaderRealtimeLightCount = int.Min(vals.Length, MaxRealtimeLights);
-
-            for (int i = 0; i < ShaderRealtimeLightCount; i++)
-            {
-                ShaderRealtimeLightPositions[i] = new Vector4(vals[i].Position, vals[i].Range);
-                ShaderRealtimeLightColors[i] = new Vector4(vals[i].Color.ToVector3(), vals[i].Intensity);
-                ShaderRealtimeLightSpotData[i] = new Vector4(vals[i].Rotation, MathHelper.ToRadians(vals[i].Type == Light.LightType.Point ? -1 : vals[i].Angle));
-            }
-
-            foreach (var shader in RenderEngine.LoadedWorldShaders)
-            {
-                shader.Param("realtimeLightCount")?.SetValue(ShaderRealtimeLightCount);
-                shader.Param("realtimeLightPositions")?.SetValue(ShaderRealtimeLightPositions);
-                shader.Param("realtimeLightColors")?.SetValue(ShaderRealtimeLightColors);
-                shader.Param("realtimeLightSpotData")?.SetValue(ShaderRealtimeLightSpotData);
-            }
-
-            TerrainShader.Param("realtimeLightCount").SetValue(ShaderRealtimeLightCount);
-            TerrainShader.Param("realtimeLightPositions").SetValue(ShaderRealtimeLightPositions);
-            TerrainShader.Param("realtimeLightColors").SetValue(ShaderRealtimeLightColors);
-            TerrainShader.Param("realtimeLightSpotData").SetValue(ShaderRealtimeLightSpotData);
-
-            PropModelShader.Param("realtimeLightCount").SetValue(ShaderRealtimeLightCount);
-            PropModelShader.Param("realtimeLightPositions").SetValue(ShaderRealtimeLightPositions);
-            PropModelShader.Param("realtimeLightColors").SetValue(ShaderRealtimeLightColors);
-            PropModelShader.Param("realtimeLightSpotData").SetValue(ShaderRealtimeLightSpotData);
-
-            DecalManager.Shader.Param("realtimeLightCount")?.SetValue(ShaderRealtimeLightCount);
-            DecalManager.Shader.Param("realtimeLightPositions")?.SetValue(ShaderRealtimeLightPositions);
-            DecalManager.Shader.Param("realtimeLightColors")?.SetValue(ShaderRealtimeLightColors);
-            DecalManager.Shader.Param("realtimeLightSpotData")?.SetValue(ShaderRealtimeLightSpotData);
+            // Light list: cull to the view and feed the per-light renderer (Rendering/Lighting).
+            Rendering.Lighting.LightManager.PrepareFrame();
+            RenderEngine.ApplyFrameLighting();
         }
         protected void UpdateMapSpecificShaderVariables()
         {
@@ -882,10 +912,10 @@ namespace Engine
         public static void SetMouseToDefaultLockState()
         {
             bool wasLocked = IsCursorLocked;
-            IsCursorLocked = DefaultCursorLockState;
+            IsCursorLocked = !TestMode && DefaultCursorLockState;
             Instance.IsMouseVisible = !IsCursorLocked;
 
-            if (IsCursorLocked != wasLocked) Mouse.SetPosition(Width / 2, Height / 2);
+            if (IsCursorLocked != wasLocked && !TestMode) Mouse.SetPosition(Width / 2, Height / 2);
         }
         public static void UnlockMouse()
         {
@@ -893,7 +923,7 @@ namespace Engine
             IsCursorLocked = false;
             Instance.IsMouseVisible = true;
 
-            if (IsCursorLocked != wasLocked) Mouse.SetPosition(Width / 2, Height / 2);
+            if (IsCursorLocked != wasLocked && !TestMode) Mouse.SetPosition(Width / 2, Height / 2);
         }
         protected override void UnloadContent()
         {
@@ -918,6 +948,7 @@ namespace Engine
             SkyCamera.activeSkyCamera = null;
             Blockmap.Clear();
             ActiveStaticLights.Clear();
+            Rendering.Lighting.HybridLighting.Clear();   // the last map's baked lamps
 
             FogBeginDepth = 1f; FogEndDepth = 10f; FogStrength = 0f; FogColor = Color.Transparent;
 
@@ -928,7 +959,7 @@ namespace Engine
 
             EntityManager.DespawnAllEntities();
             PhysicsEngine.Clear();
-            CurrentRealtimeLights = new FixedList<Light>(MaxRealtimeLights);
+            Rendering.Lighting.LightManager.Clear();
 
             Task.Run(() =>
             {
@@ -1013,6 +1044,9 @@ namespace Engine
                         }
                     }
 
+                    // Maps compiled without the bake have no .clm: every light is dynamic.
+                    pending.HasLightmaps = File.Exists(Path.ChangeExtension(path, ".clm"));
+                    if (pending.HasLightmaps)
                     using (var fs = new FileStream(Path.ChangeExtension(path, ".clm"), FileMode.Open))
                     using (var zip = new ZipArchive(fs, ZipArchiveMode.Read, false))
                     {
@@ -1089,6 +1123,7 @@ namespace Engine
 
         private void FinishMapLoad(PendingMapLoad pending)
         {
+            Rendering.Lighting.DetailBatch.Begin();
             foreach (var bu in pending.BrushUploads)
             {
                 var vb = new VertexBuffer(GraphicsDevice, typeof(VertexLightmapped), bu.Verts.Length, BufferUsage.WriteOnly);
@@ -1111,6 +1146,7 @@ namespace Engine
                 }
 
                 if (GlobalMapData.ActiveMap.Brushes[bu.BrushIdx].RenderPiecewise) continue;
+                Rendering.Lighting.DetailBatch.Add(bu.BrushIdx, bu.Verts, bu.Faces);
 
                 List<MatGroup> groups = new List<MatGroup>();
 
@@ -1129,6 +1165,7 @@ namespace Engine
 
                 GlobalMapData.ActiveMap.Brushes[bu.BrushIdx].MatGroups = groups.ToArray();
             }
+            Rendering.Lighting.DetailBatch.End();
 
             for(int i = 0; i < GlobalMapData.ActiveMap.Terrains.Length; i++)
             {
@@ -1139,12 +1176,16 @@ namespace Engine
                 Collision.GatherLeaves(0, terrain.Bounds, terrain.LeafBits);
             }
 
+            LightGroupRuntime.ResetForNewMap();
+            Rendering.Lighting.HybridLighting.OnMapLoaded(pending.HasLightmaps);   // a baked map lights the hybrid way
+            LightGroupRuntime.SetGroupKeyOrder(GlobalMapData.ActiveMap.LightGroupKeys);
+
+            if (pending.HasLightmaps)
+            {
             var basis1 = RadianceHdrLoader.FromStream(GraphicsDevice, new MemoryStream(pending.IndexB1Bytes));
             var basis2 = RadianceHdrLoader.FromStream(GraphicsDevice, new MemoryStream(pending.IndexB2Bytes));
             var basis3 = RadianceHdrLoader.FromStream(GraphicsDevice, new MemoryStream(pending.IndexB3Bytes));
 
-            LightGroupRuntime.ResetForNewMap();
-            LightGroupRuntime.SetGroupKeyOrder(GlobalMapData.ActiveMap.LightGroupKeys);
             LightGroupRuntime.SetIndexLayer(GraphicsDevice,basis1, basis3, basis2);
 
             foreach (var bounds in pending.GroupBounds)
@@ -1155,7 +1196,14 @@ namespace Engine
             }
 
             RenderEngine.CheckInWorldTextures(LightGroupRuntime.CurrentB1, LightGroupRuntime.CurrentB2, LightGroupRuntime.CurrentB3);
+            }
+            else
+            {
+                RenderEngine.CheckInWorldTextures(RenderEngine.BlackTexture, RenderEngine.BlackTexture, RenderEngine.BlackTexture);
+            }
 
+            // A save restores the map's entities itself, but the map's size is still the network ID range.
+            Net.MapEntityCount = pending.EntityRefs.Count;
             if (!pending.DisableEntitySpawning)
             {
                 var allConstructed = new List<WorldEntity>();
@@ -1164,6 +1212,8 @@ namespace Engine
                 {
                     var entityRef = pending.EntityRefs[refIdx];
                     var ent = (WorldEntity)Activator.CreateInstance(EntityCompiler.EntityLookupTable[entityRef.EntityName]);
+                    // Same map, same order on every machine: the map index is the network ID.
+                    ent.NetID = (uint)refIdx + 1;
                     ent.properties = entityRef.Properties;
                     ent.Name = entityRef.Name;
                     ent.EntityOutputs = BuildOutputDict(entityRef.EntityOutputs);
@@ -1224,6 +1274,7 @@ namespace Engine
                 }
 
                 EntityManager.ResolveMoveParentsAndConvertToLocal(allConstructed);
+                Net.MapEntityCount = allConstructed.Count;
 
                 foreach (var ent in pending.PointEntities)
                 {
@@ -1248,6 +1299,7 @@ namespace Engine
             willMapBeLoaded = true;
             OnMapLoaded(); SetMouseToDefaultLockState();
             IsPaused = false; IsConsoleOpen = false;
+            Net.OnMapLoaded();
 
             var cb = postLoadCallback;
             postLoadCallback = null;
@@ -1286,6 +1338,7 @@ namespace Engine
                 (int FaceIdx, ushort[] Indices)[] Faces);
 
             public List<BrushUpload> BrushUploads = new();
+            public bool HasLightmaps;
             public byte[] IndexB1Bytes = Array.Empty<byte>();
             public byte[] IndexB2Bytes = Array.Empty<byte>();
             public byte[] IndexB3Bytes = Array.Empty<byte>();

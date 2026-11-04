@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Brush that becomes a physics object, at spawn or on BecomeDynamic.")]
     [ExposeEntityProperty("Frozen On Spawn", EntityPropertyType.Bool, "False to have the brush start as a dynamic object, true to make it kinematic at first and unfrozen later.")]
     [RegisterEntityInputs("BecomeDynamic")]
     public class FuncPhysics : BrushEntity

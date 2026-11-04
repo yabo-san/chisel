@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.PhysicsEntities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Physical rope strung between Entity A and Entity B.")]
 [ExposeEntityPropertyTarget("Entity A", "First entity to attach to.")]
 [ExposeEntityPropertyTarget("Entity B", "Second entity to attach to.")]
 [ExposeEntityProperty("Material", EntityPropertyType.String, "Material to use, defaults to 'Rope'.")]

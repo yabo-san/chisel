@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Engine.Entities;
-[EntityDescriptor]
+[EntityDescriptor("Waypoint for movers on a path: speed and smoothing here, Next Waypoint chains them. Fires OnPassed.")]
 [ExposeEntityProperty("Move Smoothly", Rockwall.EntityPropertyType.Bool, "Move smoothly from point to point.")]
 [ExposeEntityProperty("Move Speed", Rockwall.EntityPropertyType.Float, "How fast the path follower moves at this point.")]
 [ExposeEntityProperty("Rotate Speed", Rockwall.EntityPropertyType.Float, "How fast the path follower moves at this point.")]

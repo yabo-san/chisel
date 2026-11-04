@@ -3,7 +3,7 @@ using System;
 
 namespace Engine.Entities.LogicEntities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Spawns an entity of class Entity To Create at its own position on CreateEntity.")]
 [RegisterEntityInputs("CreateEntity")]
 [ExposeEntityProperty("Entity To Create", Rockwall.EntityPropertyType.String, "Class name of the entity to spawn")]
 public class EntityFactory : WorldEntity

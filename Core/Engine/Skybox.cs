@@ -67,13 +67,14 @@ namespace Engine
         }
         public static void Draw(Matrix view, Matrix projection)
         {
+            if (Rendering.SkyOverride.Draw?.Invoke(view, projection) == true) return;   // the game's own sky
             Matrix v = view;
             v.Translation = Vector3.Zero;
 
             skyBoxEffect.Param("View").SetValue(v);
             skyBoxEffect.Param("Projection").SetValue(projection);
             skyBoxEffect.Param("SkyBoxTexture").SetValue(skyBoxTexture);
-
+            skyBoxEffect.Param("SkyTint").SetValue(Rendering.SkyTint.Color);
             MainEngine.Instance.GraphicsDevice.SetVertexBuffer(cubeBuffer);
 
             skyBoxEffect.RenderEachPass(() =>

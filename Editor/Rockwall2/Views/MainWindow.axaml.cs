@@ -115,6 +115,18 @@ public partial class MainWindow : Window
     {
         FileHandler.SaveMapAs();
     }
+    private void MapCompile(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        MapTools.BuildMap(false);
+    }
+    private void MapCompileRun(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        MapTools.BuildMap(true);
+    }
+    private void MapCompileRunAtCamera(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        MapTools.BuildMap(true, atCamera: true);
+    }
     private void MapFVisEnable(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         MapTools.FastVisEnabled = true;

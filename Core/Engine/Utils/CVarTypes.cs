@@ -30,7 +30,9 @@ public class CVarType<T>
             }
             else
             {
-                internalValue = parseFunc(arg[0]);
+                // A bad value is reported, not thrown: the console runs commands uncaught in Debug.
+                try { internalValue = parseFunc(arg[0]); }
+                catch (FormatException) { MainEngine.Instance.Console.WriteDirect($"{name}: \"{arg[0]}\" isn't a valid value; it stays {internalValue}.", Engine.Console.GameConsole.LogLevel.Warning); }
             }
         });
 

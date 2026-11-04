@@ -30,6 +30,8 @@ namespace MapCompiler
             // Environment-variable overrides let build scripts tune quality without recompiling
             int lightmapUnitSize = int.Parse(Environment.GetEnvironmentVariable("lightmapUnitSize") ?? "4");
             bool fastVis = bool.Parse(Environment.GetEnvironmentVariable("fastVis") ?? "false");
+            // Lighting is dynamic at runtime; the lightmap/SH bake only runs when asked for.
+            bool bakeLighting = bool.Parse(Environment.GetEnvironmentVariable("bakeLighting") ?? "false");
 
 #if !DEBUG
             try
@@ -49,13 +51,14 @@ namespace MapCompiler
 
                 CompilerConsole.Stat("Lightmap unit size", lightmapUnitSize);
                 CompilerConsole.Stat("Fast vis", fastVis);
+                CompilerConsole.Stat("Bake lighting", bakeLighting);
 
                 var mapPath = args[0][1..];
                 if (File.Exists(Path.ChangeExtension(mapPath, "leak"))) File.Delete(Path.ChangeExtension(mapPath, "leak"));
 
                 MapCompileOrchestrator.Compile(
                     brushes, entities, terrains, textures, matColors,
-                    mapPath, lightmapUnitSize, fastVis);
+                    mapPath, lightmapUnitSize, fastVis, bakeLighting);
 
                 return 0;
 #if !DEBUG

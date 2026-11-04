@@ -7,6 +7,7 @@ using static Engine.MainEngine;
 using Rockwall;
 using Engine.Utils;
 using Engine.Entities;
+using Chisel.Utils;
 
 namespace Engine.Rendering;
 internal class PortalCulling
@@ -418,6 +419,75 @@ internal class PortalCulling
         queueHead = (queueHead + 1) % queueLeaf.Length;
         queueCount--;
         return (leaf, bounds, depth);
+    }
+
+    private static readonly Stack<int> lightFloodStack = new(64);
+
+    /// <summary>
+    /// Floods out from the leaf holding a light through every portal whose polygon touches the
+    /// light's volume, collecting the leaves the light can reach. This is Doom 3's light-to-area
+    /// flood (dhewm3/neo/renderer/RenderWorld_portals.cpp FloodLightThroughArea_r), done on
+    /// BSP leaves and portals instead of areas. Lights only touch geometry in these leaves.
+    /// </summary>
+    /// <param name="startLeaf">BSP leaf containing the light.</param>
+    /// <param name="lightBounds">World bounds of the light volume.</param>
+    /// <param name="spotPlane">For spot lights, the plane through the apex facing down the cone
+    /// (portals entirely behind it are skipped); null for point lights.</param>
+    /// <param name="leaves">Receives the reached leaves (cleared first).</param>
+    /// <param name="bits">Receives the same leaves as a bitset (resized and cleared).</param>
+    public static void FloodLightLeaves(int startLeaf, in BoundingBox lightBounds, Plane? spotPlane, List<uint> leaves, ref ulong[] bits)
+    {
+        leaves.Clear();
+        int words = (VisRoot.VisLeaves.Length + 63) >> 6;
+        if (bits.Length != words) bits = new ulong[words];
+        else Array.Clear(bits);
+
+        if (startLeaf < 0 || startLeaf >= VisRoot.VisLeaves.Length || VisRoot.VisLeaves[startLeaf] == null) return;
+
+        lightFloodStack.Clear();
+        lightFloodStack.Push(startLeaf);
+        Bitset.Set(bits, startLeaf);
+        leaves.Add((uint)startLeaf);
+
+        while (lightFloodStack.Count > 0)
+        {
+            int leaf = lightFloodStack.Pop();
+            var portals = VisRoot.VisLeaves[leaf].Portals;
+            if (portals == null) continue;
+
+            for (int pi = 0; pi < portals.Length; pi++)
+            {
+                int pID = portals[pi];
+                if (pID < 0) continue;
+                var portal = VisRoot.VisPortals[pID];
+                int other = portal.LeafFront == leaf ? portal.LeafBack : portal.LeafFront;
+                if (other < 0 || other >= VisRoot.VisLeaves.Length) continue;
+                if (Bitset.Get(bits, other)) continue;
+
+                var otherLeaf = VisRoot.VisLeaves[other];
+                if (otherLeaf == null) continue;
+                var otherNode = BSPRoot.Nodes[otherLeaf.BspLeafID];
+                if (otherNode.split || otherNode.solid) continue;
+
+                var verts = portal.Vertices;
+                if (verts == null || verts.Length == 0) continue;
+
+                var portalBox = BoundingBox.CreateFromPoints(verts);
+                if (portalBox.Intersects(lightBounds) == false) continue;
+
+                if (spotPlane.HasValue)
+                {
+                    bool anyInFront = false;
+                    for (int v = 0; v < verts.Length && !anyInFront; v++)
+                        anyInFront = spotPlane.Value.DotCoordinate(verts[v]) > -0.01f;
+                    if (!anyInFront) continue;
+                }
+
+                Bitset.Set(bits, other);
+                leaves.Add((uint)other);
+                lightFloodStack.Push(other);
+            }
+        }
     }
 
     public static void FloodFillFrustumLeaves(int startLeaf, bool isSkybox)

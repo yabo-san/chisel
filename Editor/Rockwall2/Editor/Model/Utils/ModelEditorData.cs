@@ -562,7 +562,7 @@ public static class ModelEditorData
                     UV = mesh.TextureCoordinateChannels[0][vertexIndex].ToMonoGameVector2(),
                 };
 
-                vertices[vertexIndex] = vertex;
+                vertices[vertexIndex] = TangentRepair.Fix(vertex);
             }
 
             foreach (Assimp.Bone bone in mesh.Bones)

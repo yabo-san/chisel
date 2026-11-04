@@ -35,6 +35,15 @@ namespace Microsoft.Xna.Framework.Graphics
 
                 var tex = _textures[i];
 
+                // Chisel: a slot can still hold a texture that has since been disposed (its GL name
+                // is gone, glTexture = -1, or reused by another texture of a different target).
+                // Binding it raises GL_INVALID_OPERATION, so treat it as an empty slot.
+                if (tex != null && (tex.IsDisposed || tex.glTexture <= 0))
+                {
+                    _textures[i] = null;
+                    tex = null;
+                }
+
                 GL.ActiveTexture(TextureUnit.Texture0 + i);
                 GraphicsExtensions.CheckGLError();
 

@@ -225,7 +225,9 @@ public static class LightGroupRuntime
             activeGroupSamples.Add(new ActiveGroupSample { groupIndex = groupIndex, colorTint = colorTint, intensity = intensity });
         }
 
-        if (CurrentB1 == null || compositeShader == null) return;
+        // Recompositing lightmap layers only matters when the baked path is shown; dynamic lights
+        // read the resolved tints above (Lighting/LightStyles).
+        if (CurrentB1 == null || compositeShader == null || !Lighting.LightManager.BakedLighting) return;
 
         var fullRect = new Rectangle(0, 0, resolution, resolution);
 

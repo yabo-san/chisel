@@ -103,6 +103,8 @@ namespace Rockwall2.Tools
                         .Select(name =>
                         {
                             var item = new MenuItem { Header = name };
+                            if (GlobalEditorData.RegisteredEntityMeta.TryGetValue(name, out var meta) && !string.IsNullOrEmpty(meta.Usage))
+                                ToolTip.SetTip(item, meta.Usage);
                             item.Click += (s, e) => defaultClassname = name;
                             return item;
                         }).ToList();

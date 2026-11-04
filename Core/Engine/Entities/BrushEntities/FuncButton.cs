@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Brush button: Use presses it, it moves along Move Direction and fires OnInteracted.")]
     [ExposeEntityProperty("Move Direction", EntityPropertyType.Direction, "The direction this button moves when pressed (0,1,0 is down, along the Y axis).", defaultValue = "0,1,0")]
     [RegisterEntityInputs("Use")]
     [RegisterEntityOutputs("OnInteracted")]

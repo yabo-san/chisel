@@ -25,12 +25,11 @@ namespace Microsoft.Xna.Framework
 
         private static GLContextVersion DetectGLVersion()
         {
+            // Chisel: the renderer needs depth textures, shadow samplers and cube shadow maps, so
+            // OpenGL 3.3 core is the floor. The 3.0 / 2.x fallbacks are gone.
             var versions = new[]
             {
-                new GLContextVersion(3, 2, 0x0001), // Core
-                new GLContextVersion(3, 0, 0x0001), // Core
-                new GLContextVersion(2, 1, 0x0002), // Compatibility
-                new GLContextVersion(2, 0, 0x0002), // Compatibility
+                new GLContextVersion(3, 3, 0x0001), // Core
             };
 
 
@@ -60,7 +59,7 @@ namespace Microsoft.Xna.Framework
                 Sdl.Window.Destroy(window);
             }
 
-            throw new PlatformNotSupportedException("OpenGL 2.0 or newer is required.");
+            throw new PlatformNotSupportedException("OpenGL 3.3 (core profile) or newer is required.");
         }
 
         partial void PlatformInitialize(PresentationParameters presentationParameters)

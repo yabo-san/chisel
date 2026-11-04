@@ -37,6 +37,7 @@
 						<Grid Grid.Column="0">
 							<Grid.RowDefinitions>
 								<RowDefinition Height="Auto"/>
+								<RowDefinition Height="Auto"/>
 								<RowDefinition Height="*"/>
 							</Grid.RowDefinitions>
 
@@ -49,8 +50,16 @@
 												 MinimumPrefixLength="0"/>
 							</StackPanel>
 
+							<!-- One-line class usage from [EntityDescriptor("...")] -->
+							<TextBlock x:Name="classUsage"
+									   Grid.Row="1"
+									   Margin="8,0,8,4"
+									   Foreground="Gray"
+									   FontSize="11" FontWeight="Light"
+									   TextWrapping="Wrap"/>
+
 							<ListBox x:Name="propertyList"
-									 Grid.Row="1"
+									 Grid.Row="2"
 									 Margin="8,4,8,8">
 								<ListBox.ItemTemplate>
 									<DataTemplate>

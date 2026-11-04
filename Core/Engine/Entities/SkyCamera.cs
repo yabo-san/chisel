@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Viewpoint of the 3D skybox: sky surfaces show the world as seen from here. Place one in the skybox room.")]
     public class SkyCamera : WorldEntity
     {
         public static WorldEntity activeSkyCamera;

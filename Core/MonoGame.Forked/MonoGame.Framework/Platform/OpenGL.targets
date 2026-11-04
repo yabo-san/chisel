@@ -25,6 +25,7 @@
     <Compile Include="Platform\Graphics\OcclusionQuery.OpenGL.cs" Condition="'$(MGOpenGL)' != 'GLES'"/>
     <Compile Include="Platform\Graphics\OpenGL.cs" />
     <Compile Include="Platform\Graphics\RenderTarget2D.OpenGL.cs" />
+    <Compile Include="Platform\Graphics\AsyncReadback.OpenGL.cs" />
     <Compile Include="Platform\Graphics\RenderTargetCube.OpenGL.cs" />
     <Compile Include="Platform\Graphics\SamplerStateCollection.OpenGL.cs" />
     <Compile Include="Platform\Graphics\Shader\ConstantBuffer.OpenGL.cs" />

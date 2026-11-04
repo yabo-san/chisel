@@ -22,6 +22,8 @@ public enum TimingSection
     DecalsAndParticles,
     RenderToRefraction,
     Present,
+    Lighting,
+    ShadowMaps,
     Count
 }
 
@@ -48,9 +50,17 @@ public static class RenderTimings
         "Decals & Particles",
         "RenderToRefraction",
         "Present",
+        "Lighting (interactions)",
+        "Shadow Maps",
     };
 
     private static double windowSeconds;
+
+    /// <summary>Times the sections without "showtimings" (the test driver's perf windows).</summary>
+    public static bool Capture;
+    /// <summary>Running per-section totals in Stopwatch ticks, never reset (callers take differences).</summary>
+    public static readonly long[] TotalTicks = new long[(int)TimingSection.Count];
+    public static string Name(TimingSection s) => names[(int)s];
 
     public readonly struct Scope : IDisposable
     {
@@ -60,7 +70,7 @@ public static class RenderTimings
 
         public Scope(TimingSection section)
         {
-            active = RenderEngine.ShowTimings;
+            active = RenderEngine.ShowTimings || Capture;
             this.section = section;
             startTicks = active ? Stopwatch.GetTimestamp() : 0;
         }
@@ -74,6 +84,7 @@ public static class RenderTimings
 
             long endTicks = Stopwatch.GetTimestamp();
             accumTicks[(int)section] += endTicks - startTicks;
+            TotalTicks[(int)section] += endTicks - startTicks;
             accumCounts[(int)section]++;
         }
     }
@@ -135,6 +146,7 @@ public static class RenderTimings
         ImGui.Separator();
 
         ImGui.Text($"Stats this frame:");
-        ImGui.Text($"{MainEngine.CurrentRealtimeLights.Count} realtime lights active");
+        ImGui.Text($"{Lighting.LightManager.Lights.Count} lights, {Lighting.LightManager.VisibleLights.Count} visible");
+        ImGui.Text(Lighting.LightingStats.Summary);
     }
 }

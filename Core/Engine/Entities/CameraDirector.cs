@@ -11,10 +11,10 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Scripted camera: takes the view when enabled (highest Camera Priority wins) and tracks Track Target on BeginTrack.")]
 [ExposeEntityProperty("Start With Control", Rockwall.EntityPropertyType.Bool, "Will have control by default when spawned.")]
 [ExposeEntityProperty("Camera Priority", Rockwall.EntityPropertyType.Float, "Higher priority cameras will take control above lower priority ones.")]
-[ExposeEntityPropertyTarget("Track Target")]
+[ExposeEntityPropertyTarget("Track Target", "Entity the camera turns to follow on BeginTrack.")]
 [RegisterEntityInputs("BeginTrack", "EnableControl", "DisableControl")]
 [RegisterEntityOutputs("OnTrackComplete")]
 public class CameraDirector : WorldEntity

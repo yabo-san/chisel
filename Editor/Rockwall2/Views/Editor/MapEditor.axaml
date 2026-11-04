@@ -350,10 +350,14 @@
 				</Panel>
 			</Grid>
 
-			<StackPanel Grid.Row="2" Margin="64,0" Orientation="Horizontal" HorizontalAlignment="Right">
-				<Label>Grid Size:</Label>
-				<Label x:Name="gridSizeLabel">0</Label>
-			</StackPanel>
+			<Grid Grid.Row="2" Margin="64,0">
+				<!-- Map checks (missing ambient_world, ...) -->
+				<TextBlock x:Name="mapWarningLabel" HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="#E0A040" FontSize="11"/>
+				<StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+					<Label>Grid Size:</Label>
+					<Label x:Name="gridSizeLabel">0</Label>
+				</StackPanel>
+			</Grid>
 		</Grid>
 		
 		<Border x:Name="HotbarOverlay"

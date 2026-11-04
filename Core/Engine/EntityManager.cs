@@ -4,6 +4,7 @@ using Chisel.Utils;
 using Engine.Compilation;
 using Engine.Conditions;
 using Engine.Console;
+using Engine.Network;
 using Engine.Physics;
 using Engine.Rendering;
 using Engine.Scripting.IO;
@@ -35,6 +36,12 @@ namespace Engine
         static Dictionary<string, List<int>> entityNamesToIndices = new Dictionary<string, List<int>>();
 
         public static bool NewLoad = false;
+        /// <summary>True while every entity is being removed for a map change; despawns aren't networked.</summary>
+        public static bool DespawningAll { get; private set; }
+
+        /// <summary>Perf windows: running update time per entity kind (its controller's type), in Stopwatch ticks.</summary>
+        public static bool ProfileUpdates;
+        public static readonly Dictionary<string, long> UpdateTicksByType = new();
 
         public static void UpdateEntities(GameTime gameTime)
         {
@@ -97,8 +104,15 @@ namespace Engine
             {
                 if (entity.IsLight) continue;
 
+                long t0 = ProfileUpdates ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 entity?.Update(gameTime);
                 if (entity != null) Blockmap.UpdateEntity(entity);
+                if (ProfileUpdates && entity != null)
+                {
+                    var key = entity.Controller?.GetType().Name ?? entity.GetType().Name;
+                    UpdateTicksByType.TryGetValue(key, out long t);
+                    UpdateTicksByType[key] = t + System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+                }
             }
             CurrentFrame++;
             foreach (var entity in vals)
@@ -205,6 +219,7 @@ namespace Engine
         public static void SpawnEntity(WorldEntity worldEntity, CustomSaveData? data = null, Guid? existingSaveID = null)
         {
             worldEntity.SaveID = existingSaveID ?? Guid.NewGuid();
+            Net.OnEntitySpawning(worldEntity);
 
             CurrentFrame++;
             worldEntity.RefreshWorldTransform(CurrentFrame);
@@ -213,19 +228,36 @@ namespace Engine
             worldEntity.RestoreCustomData(data);
 
             spawn.Enqueue(worldEntity);
+            Net.OnEntitySpawned(worldEntity);
         }
         public static void DespawnEntity(WorldEntity worldEntity)
         {
             despawn.Enqueue(worldEntity);
             worldEntity.OnDespawned();
+            Net.OnEntityDespawned(worldEntity);
         }
         public static void DespawnAllEntities()
         {
-            if (entities.Count == 0) return;
-            foreach (var entity in entities.GetValues())
+            DespawningAll = true;
+            try
             {
-                DespawnEntity(entity);
+                foreach (var entity in entities.GetValues())
+                {
+                    DespawnEntity(entity);
+                }
+                // Entities spawned this frame are still waiting in the spawn queue: drop them too, or
+                // they'd join the next map holding physics bodies the load frees (2026-10-22, the
+                // session Load crash).
+                while (spawn.Count > 0)
+                {
+                    DespawnEntity(spawn.Dequeue());
+                }
             }
+            finally
+            {
+                DespawningAll = false;
+            }
+            Net.OnMapEntitiesCleared();
         }
         public static int[] FindEntityIndexByName(string name)
         {
@@ -245,6 +277,13 @@ namespace Engine
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
     public class EntityDescriptor : Attribute
     {
+        // One line for the mapper: what the class is for. Shown in the editor's entity inspector
+        // (DarkRadiant's editor_usage).
+        public string usage;
+        public EntityDescriptor(string usage = "")
+        {
+            this.usage = usage;
+        }
     }
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = true)]
     public class ExposeEntityProperty : Attribute
@@ -384,12 +423,26 @@ namespace Engine
     }
     [RegisterEntityOutputs("DamageTaken", "Destroyed")]
     [RegisterEntityInputs("AddVelocity", "SetVelocity", "SetPosition", "SetScale", "SetRotation", "AddImpulse", "Destroy", "GetValue", "TakeDamage")]
+    [ExposeEntityProperty("Difficulties", Rockwall.EntityPropertyType.String, "The difficulties it exists on, comma-separated (Easy, Normal, Hard, Expert). Blank = all. The game decides what this means.")]
     public class WorldEntity
     {
         public EntityProperty[] properties;
         public bool IsDespawned { get; private set; } = false;
         public bool DeferRenderTillLast;
         public Guid SaveID;
+
+        /// <summary>Network identity, identical on every machine (see Engine.Network.Net). 0 = none.</summary>
+        [JsonIgnore] public uint NetID;
+        /// <summary>LocalOnly (default) or Hosted (Dark: netprops.h:21-51).</summary>
+        [JsonIgnore] public NetworkCategory NetCategory = NetworkCategory.LocalOnly;
+        /// <summary>Minimum seconds between ghost heartbeats; 0 = not ghosted, only state changes replicate.</summary>
+        [JsonIgnore] public float HeartbeatRate;
+        /// <summary>Other players may not borrow this object by pushing it (Dark: phnet.cpp:547-563).</summary>
+        [JsonIgnore] public bool NoBorrow;
+        [JsonIgnore] internal bool NetDefaultsApplied;
+        [JsonIgnore] internal bool NetAnnounceSpawn;
+        /// <summary>A ghost of an object another machine owns: its controller logic doesn't run here.</summary>
+        public bool IsNetProxy => Net.IsProxy(this);
 
         public delegate string[] InputHandler(string param, WorldEntity from, string[] passVariables);
         private enum OutputStepKind { Wait, Cast }
@@ -905,7 +958,10 @@ namespace Engine
                 cond.Update(this);
             }
 
-            Controller?.OnUpdate(gameTime);
+            if (HeartbeatRate > 0 && Net.IsProxy(this))
+                Controller?.OnProxyUpdate(gameTime);
+            else
+                Controller?.OnUpdate(gameTime);
 
             if (IsSimulated && !IsKinematic)
             {
@@ -1113,7 +1169,10 @@ namespace Engine
         {
             if (Controller == null) return;
 
+            // Lets the light passes match this entity's models against per-light no-shadow lists.
+            Rendering.Lighting.InteractionRenderer.CurrentOwner = this;
             Controller.OnRender(gameTime);
+            Rendering.Lighting.InteractionRenderer.CurrentOwner = null;
         }
         public void BeforeRender(GameTime gameTime)
         {
@@ -1124,8 +1183,10 @@ namespace Engine
         public void TakeDamage(DamageInfo info)
         {
             if (Controller == null) return;
+            if (Net.RouteDamage(this, info)) return;
 
             Controller.OnTakeDamage(info);
+            Net.MarkDirty(this);
             CallOutput("DamageTaken", this, $"damage:{info.damage}");
         }
 
@@ -1363,6 +1424,8 @@ namespace Engine
         public void CallOutput(string name, WorldEntity from, params string[] passVariables)
         {
             if (EntityOutputs == null || !EntityOutputs.TryGetValue(name, out var functionOutputs)) return;
+            // A proxy's outputs fire on its owner, not here.
+            if (Net.SuppressOutputs(this)) return;
 
             var currentVars = passVariables;
             for (int i = 0; i < functionOutputs.Length; i++)
@@ -1409,7 +1472,7 @@ namespace Engine
             }
         }
 
-        private static string[] CastOnce(EntityOutput output, WorldEntity from, string[] currentVars)
+        private static string[] CastOnce(EntityOutput output, WorldEntity source, WorldEntity from, string[] currentVars)
         {
             var targets = EntityManager.FindEntityIndexByName(output.EntityTarget);
             if (output.EntityTarget == "_activator")
@@ -1442,7 +1505,9 @@ namespace Engine
                     if (missingVar) continue;
                 }
 
-                var contributed = EntityManager.entities[index].CallInput(output.EntityInputTarget, parameter, from, currentVars);
+                var target = EntityManager.entities[index];
+                Net.OnOutputToLocalTarget(source, target, output.EntityInputTarget, parameter, from);
+                var contributed = target.CallInput(output.EntityInputTarget, parameter, from, currentVars);
                 accumulated = MergePassVariables(accumulated, contributed);
             }
 
@@ -1453,7 +1518,7 @@ namespace Engine
             if (output.Script != null)
                 return RunScriptStep(output, from, currentVars);
 
-            return Task.FromResult(CastOnce(output, from, currentVars));
+            return Task.FromResult(CastOnce(output, this, from, currentVars));
         }
         
         private async Task<string[]> RunScriptStep(EntityOutput output, WorldEntity from, string[] currentVars)
@@ -1510,6 +1575,9 @@ namespace Engine
                 !EntityInputs.TryGetValue(name, out var handler) ||
                 handler == null) return null;
 
+            // Objects owned elsewhere are changed by asking their owner.
+            if (Net.RouteInput(this, name, data, from)) return null;
+
             // Each subscribed handler can contribute variables.
             // Accumulate them across all handlers on this input.
             string[] accumulated = null;
@@ -1518,6 +1586,7 @@ namespace Engine
                 var result = h.Invoke(data, from, passVariables ?? Array.Empty<string>());
                 accumulated = MergePassVariables(accumulated, result);
             }
+            Net.AfterInput(this);
             return accumulated;
         }
 
@@ -1757,6 +1826,17 @@ namespace Engine
         public virtual void RestoreCustomData(CustomSaveData? o) { }
         public virtual void OnTakeDamage(DamageInfo info) { }
         public virtual void OnContactCreated(Vector3 point) { }
+
+        /// <summary>Runs instead of <see cref="OnUpdate"/> on a ghosted proxy (owned by another machine).</summary>
+        public virtual void OnProxyUpdate(GameTime gameTime) { }
+        /// <summary>Owner: extra data for this entity's ghost heartbeat (look angles, animation, weapon).</summary>
+        public virtual void NetWriteGhost(NetWriter writer) { }
+        /// <summary>Proxy: reads what <see cref="NetWriteGhost"/> wrote.</summary>
+        public virtual void NetReadGhost(NetReader reader, int discreteState) { }
+        /// <summary>Owner: a value whose change forces a guaranteed heartbeat (mode, animation, weapon).</summary>
+        public virtual int NetGhostDiscreteState() => 0;
+        /// <summary>This machine gained or lost ownership. <paramref name="handoffState"/> is what the giver sent.</summary>
+        public virtual void OnNetOwnershipChanged(bool gained, byte[] handoffState) { }
 
         public virtual bool ShouldRayCollide(Ray ray) => true;
 

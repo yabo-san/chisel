@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Named reference point. Has no game function yet.")]
     public class InfoLandmark : WorldEntity
     {
         public InfoLandmark()

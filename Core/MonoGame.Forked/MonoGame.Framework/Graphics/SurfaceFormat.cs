@@ -209,6 +209,18 @@ namespace Microsoft.Xna.Framework.Graphics
         Astc12X12Rgba = 101,
 
         #endregion
+
+        // Chisel: sampleable depth textures (OpenGL only). A render target with one of these
+        // formats is a depth-only target: its texture is the depth attachment and it has no
+        // colour buffer. Used for shadow maps (sampler2DShadow / samplerCubeShadow).
+        /// <summary>
+        /// 24-bit unsigned normalized depth texture.
+        /// </summary>
+        Depth24 = 120,
+        /// <summary>
+        /// 32-bit float depth texture.
+        /// </summary>
+        Depth32F = 121,
     }
 }
 

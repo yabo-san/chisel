@@ -77,10 +77,12 @@ namespace Engine
                 .Technique("Low", "World/WorldDefault.vert", "World/WorldDefault_Low.frag")
                 .Technique("Low_AlphaClip", "World/WorldDefault.vert", "World/WorldDefault_Low.frag")
                 .Technique("DepthOnly", "World/WorldDefault_DepthOnly.vert", "World/WorldDefault_DepthOnly.frag")
+                .Technique("Interaction", "World/WorldDefault.vert", "World/WorldDefault_Interaction.frag")
                 .Build(device, "High");
 
             RegisterWorldTextureSampling(effect);
             RegisterLightmapSampling(effect);
+            RegisterShadowSampling(effect);
             return effect;
         }
 
@@ -94,9 +96,15 @@ namespace Engine
                 .Technique("Low", "Models/ModelDefault_Low.vert", "Models/ModelDefault_Low.frag")
                 .Technique("Low_AlphaClip", "Models/ModelDefault_Low.vert", "Models/ModelDefault_Low.frag")
                 .Technique("ShadowBlack", "Models/ModelDefault_Low.vert", "Models/ModelDefault_ShadowBlack.frag")
+                .Technique("Interaction", "Models/ModelDefault.vert", "Models/ModelDefault_Interaction.frag")
+                .Technique("ShadowDepth", "Models/ModelDefault.vert", "Models/ModelDefault_ShadowBlack.frag")
+                // instanced copies of one rigid mesh (ModelInstancing): world matrices per instance
+                .Technique("InteractionInstanced", "Models/ModelDefault_Instanced.vert", "Models/ModelDefault_Interaction.frag")
+                .Technique("ShadowDepthInstanced", "Models/ModelDefault_Instanced.vert", "Models/ModelDefault_ShadowBlack.frag")
                 .Build(device, "High");
 
             RegisterWorldTextureSampling(effect);
+            RegisterShadowSampling(effect);
             return effect;
         }
 
@@ -110,16 +118,73 @@ namespace Engine
                 .Technique("Low", "Models/SkinnedModelDefault_Low.vert", "Models/ModelDefault_Low.frag")
                 .Technique("Low_AlphaClip", "Models/SkinnedModelDefault_Low.vert", "Models/ModelDefault_Low.frag")
                 .Technique("ShadowBlack", "Models/SkinnedModelDefault_Low.vert", "Models/ModelDefault_ShadowBlack.frag")
+                .Technique("Interaction", "Models/SkinnedModelDefault.vert", "Models/ModelDefault_Interaction.frag")
+                .Technique("ShadowDepth", "Models/SkinnedModelDefault.vert", "Models/ModelDefault_ShadowBlack.frag")
                 .Build(device, "High");
 
             RegisterWorldTextureSampling(effect);
+            RegisterShadowSampling(effect);
             return effect;
         }
 
-        public static GLSLEffect BuildPropModelShader(GraphicsDevice device) => New()
-            .Pass("BasicColorDrawing", "P0", "Models/PropModel_Main.vert", "Models/PropModel_Main.frag")
-            .Pass("BasicColorDrawing", "P1", "Models/PropModel_PrePass.vert", "Models/PropModel_PrePass.frag")
-            .Build(device, "BasicColorDrawing");
+        public static GLSLEffect BuildPropModelShader(GraphicsDevice device)
+        {
+            var effect = New()
+                .Pass("BasicColorDrawing", "P0", "Models/PropModel_Main.vert", "Models/PropModel_Main.frag")
+                .Pass("BasicColorDrawing", "P1", "Models/PropModel_PrePass.vert", "Models/PropModel_PrePass.frag")
+                .Technique("Interaction", "Models/PropModel_Main.vert", "Models/PropModel_Interaction.frag")
+                .Technique("ShadowDepth", "Models/PropModel_PrePass.vert", "Models/PropModel_PrePass.frag")
+                .Build(device, "BasicColorDrawing");
+
+            RegisterShadowSampling(effect);
+            return effect;
+        }
+
+        /// <summary>
+        /// Hardware depth-compare samplers for shadow maps: one compare per pixel, no soft filtering
+        /// beyond what the hardware does for a single comparison (hard shadows, design-rulings.md).
+        /// </summary>
+        public static readonly SamplerState ShadowCompareSampler = new SamplerState
+        {
+            Filter = TextureFilter.Linear,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+            FilterMode = TextureFilterMode.Comparison,
+            ComparisonFunction = CompareFunction.LessEqual,
+        };
+        public static readonly SamplerState ShadowComparePointSampler = new SamplerState
+        {
+            Filter = TextureFilter.Point,
+            AddressU = TextureAddressMode.Clamp,
+            AddressV = TextureAddressMode.Clamp,
+            AddressW = TextureAddressMode.Clamp,
+            FilterMode = TextureFilterMode.Comparison,
+            ComparisonFunction = CompareFunction.LessEqual,
+        };
+
+        private static readonly List<GLSLEffect> shadowSamplingTargets = new();
+
+        private static void RegisterShadowSampling(GLSLEffect effect)
+        {
+            shadowSamplingTargets.Add(effect);
+            ApplyShadowSampling(effect, true);
+        }
+
+        private static void ApplyShadowSampling(GLSLEffect effect, bool linear)
+        {
+            var state = linear ? ShadowCompareSampler : ShadowComparePointSampler;
+            if (effect.Parameters["lightShadowMap"] != null) effect.Parameters["lightShadowMap"].SamplerState = state;
+            if (effect.Parameters["lightShadowCube"] != null) effect.Parameters["lightShadowCube"].SamplerState = state;
+            if (effect.Parameters["lightShadowMapDyn"] != null) effect.Parameters["lightShadowMapDyn"].SamplerState = state;
+            if (effect.Parameters["lightShadowCubeDyn"] != null) effect.Parameters["lightShadowCubeDyn"].SamplerState = state;
+        }
+
+        /// <summary>Linear = hardware 2x2 compare at map texels; point = one raw texel.</summary>
+        public static void SetShadowFiltering(bool linear)
+        {
+            foreach (var effect in shadowSamplingTargets) ApplyShadowSampling(effect, linear);
+        }
 
         public static GLSLEffect BuildEyeShader(GraphicsDevice device)
         {
@@ -159,10 +224,12 @@ namespace Engine
         {
             var effect = New()
                 .Technique("BasicColorDrawing", "Terrain/TerrainDefault.vert", "Terrain/TerrainDefault.frag")
+                .Technique("Interaction", "Terrain/TerrainDefault.vert", "Terrain/TerrainInteraction.frag")
                 .Build(device, "BasicColorDrawing");
 
             RegisterWorldTextureSampling(effect);
             RegisterLightmapSampling(effect);
+            RegisterShadowSampling(effect);   // the Interaction technique reads shadow maps
             return effect;
         }
 

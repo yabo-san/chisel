@@ -10,12 +10,12 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Drives the lights named by Target as one: Enable/Disable/Toggle, color, intensity and a LightStyle (flicker, pulse).")]
 [ExposeEntityPropertyTarget("Target", "Light(s) to add to the group. Shared names will count all lights with that shared name.")]
 [ExposeEntityProperty("Style", Rockwall.EntityPropertyType.String, "Name of a registered LightStyle, or empty for plain on/off.")]
-[ExposeEntityProperty("Default Color", Rockwall.EntityPropertyType.Color, defaultValue: "255,255,255")]
-[ExposeEntityProperty("Default Intensity", Rockwall.EntityPropertyType.Float, defaultValue: "1")]
-[ExposeEntityProperty("Start Enabled", Rockwall.EntityPropertyType.Bool, defaultValue: "1")]
+[ExposeEntityProperty("Default Color", Rockwall.EntityPropertyType.Color, "Colour the group's lights are set to at spawn.", defaultValue: "255,255,255")]
+[ExposeEntityProperty("Default Intensity", Rockwall.EntityPropertyType.Float, "Intensity the group's lights are set to at spawn.", defaultValue: "1")]
+[ExposeEntityProperty("Start Enabled", Rockwall.EntityPropertyType.Bool, "Off = the group's lights start dark until Enable.", defaultValue: "1")]
 [RegisterEntityInputs("Enable", "Disable", "Toggle", "SetStyle", "SetColor", "SetIntensity")]
 public class LightGroup : WorldEntity
 {

@@ -10,8 +10,8 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
-    [ExposeEntityProperty("State to Set",Rockwall.EntityPropertyType.String)]
+    [EntityDescriptor("Sets the named global state flag (State to Set) on TurnOn/TurnOff/Toggle. Global state persists across maps and saves.")]
+    [ExposeEntityProperty("State to Set",Rockwall.EntityPropertyType.String, "Name of the global state flag this entity sets.")]
     [RegisterEntityInputs("TurnOn","TurnOff","Toggle")]
     public class EnvGlobal : WorldEntity
     {

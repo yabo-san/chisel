@@ -114,7 +114,10 @@ namespace Engine.Compilation
                 EntityLookupTable.Add(entity.Name, entity);
                 entityNames.Add(entity.Name);
 
-                var meta = new EntityClassMetadata();
+                var meta = new EntityClassMetadata
+                {
+                    Usage = ((EntityDescriptor)entDesc[0]).usage ?? ""
+                };
 
                 //Register their properties, in all three flavors. Yummy
                 foreach (var descriptor in entity.GetCustomAttributes(typeof(ExposeEntityProperty), true).Cast<ExposeEntityProperty>())

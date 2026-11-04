@@ -1,4 +1,4 @@
-using Chisel.Collision;
+﻿using Chisel.Collision;
 using Chisel.Utils;
 using Cyotek.Drawing.BitmapFont;
 using Engine;
@@ -58,6 +58,7 @@ namespace Engine.Rendering
         //public readonly static CVarBool DrawOctBounds = new CVarBool("ssportal_debug", false);
         //public readonly static CVarBool UsePortalCulling = new CVarBool("ssportal_enable", false);
         public readonly static CVarBool ShowMultiDrawBatches = new CVarBool("r_showmultidrawbatches", false);
+        public readonly static CVarBool ShowDepth = new CVarBool("r_showdepth", false);
         public static CommandBinding cBuildCubemaps = new CommandBinding("r_buildcubemaps", (string[] arg) =>
         {
             cubemapsNeedCapture = true;
@@ -71,6 +72,163 @@ namespace Engine.Rendering
 
         private static VertexBuffer debugBuffer;
         private static VertexBuffer staticGeomVertexBuffer;
+        internal static VertexBuffer StaticGeometryVertexBuffer => staticGeomVertexBuffer;
+        internal static uint CameraLeaf => previousCameraLeaf;
+
+        /// <summary>
+        /// The camera leaf's merged world geometry (everything in its PVS), as one index buffer with
+        /// material ranges. Parallel lights draw this instead of a per-light geometry list.
+        /// </summary>
+        internal static bool TryGetCameraLeafGeometry(out IndexBuffer indexBuffer, out List<(int material, int start, int count)> ranges)
+        {
+            indexBuffer = null;
+            ranges = null;
+            if (!LoadedMapHasVis || previousCameraLeaf >= VisRoot.VisLeaves.Length) return false;
+            if (VisRoot.VisLeaves[previousCameraLeaf]?.PVS == null || VisRoot.VisLeaves[previousCameraLeaf].PVS.Length == 0) return false;
+
+            var geometry = GetOrBuildLeafGeometry(false, (int)previousCameraLeaf);
+            if (geometry?.IndexBuffer == null) return false;
+
+            indexBuffer = geometry.IndexBuffer;
+            ranges = cameraRangeScratch;
+            ranges.Clear();
+            foreach (var r in geometry.Ranges) ranges.Add((r.MaterialID, r.StartIndex, r.IndexCount));
+            return true;
+        }
+        private static readonly List<(int, int, int)> cameraRangeScratch = new();
+
+        /// <summary>World transform of a brush (entity brushes follow their entity).</summary>
+        internal static Matrix GetBrushTransform(int brush)
+        {
+            ref var brushData = ref GlobalMapData.ActiveMap.Brushes[brush];
+            var brushTranslation = Matrix.CreateTranslation(brushData.Position);
+            if (brushData.IsEntity && brushData.Entity != null)
+            {
+                var entity = brushData.Entity;
+                var offset = Vector3.Transform(brushData.Position - entity.SpawnAnchor, entity.WorldRotation);
+                brushTranslation = Matrix.CreateScale(entity.WorldScale) * Matrix.CreateFromQuaternion(entity.WorldRotation) * Matrix.CreateTranslation(entity.WorldPosition + offset);
+            }
+            return brushTranslation;
+        }
+
+        /// <summary>World-space bounds of a brush at its current transform.</summary>
+        internal static BoundingBox GetBrushWorldBounds(int brush)
+        {
+            ref var brushData = ref GlobalMapData.ActiveMap.Brushes[brush];
+            var bounds = GlobalMapData.ActiveMap.BrushBounds[brush];
+            if (!brushData.IsEntity || brushData.Entity == null) return bounds;
+            // most brush entities (detail, glass) never move: keep their bounds while the entity stays put
+            var e = brushData.Entity;
+            if (!ReferenceEquals(boundsCacheFor, GlobalMapData.ActiveMap.Brushes) || boundsCache.Length != GlobalMapData.ActiveMap.Brushes.Length)
+            {
+                boundsCacheFor = GlobalMapData.ActiveMap.Brushes;
+                boundsCache = new (Vector3, Quaternion, Vector3, Vector3, BoundingBox, bool)[boundsCacheFor.Length];
+            }
+            ref var c = ref boundsCache[brush];
+            if (c.valid && c.pos == e.WorldPosition && c.rot == e.WorldRotation && c.scale == e.WorldScale && c.anchor == e.SpawnAnchor) return c.box;
+            var local = new BoundingBox(bounds.Min - brushData.Position, bounds.Max - brushData.Position);
+            var box = TransformBoundingBox(local, GetBrushTransform(brush));
+            c = (e.WorldPosition, e.WorldRotation, e.WorldScale, e.SpawnAnchor, box, true);
+            return box;
+        }
+        private static Brush[] boundsCacheFor;
+        private static (Vector3 pos, Quaternion rot, Vector3 scale, Vector3 anchor, BoundingBox box, bool valid)[] boundsCache = Array.Empty<(Vector3, Quaternion, Vector3, Vector3, BoundingBox, bool)>();
+
+        private static Brush[] opaqueCacheFor;
+        private static sbyte[] opaqueCache = Array.Empty<sbyte>();
+
+        /// <summary>
+        /// True if the brush has a surface the light passes draw (not all glass): a brush that is
+        /// all transparent never takes an interaction pass or casts a shadow, so it isn't recorded.
+        /// </summary>
+        internal static bool BrushHasOpaqueSurface(int brush)
+        {
+            var all = GlobalMapData.ActiveMap.Brushes;
+            if (!ReferenceEquals(opaqueCacheFor, all) || opaqueCache.Length != all.Length)
+            {
+                opaqueCacheFor = all;
+                opaqueCache = new sbyte[all.Length];
+            }
+            if (opaqueCache[brush] != 0) return opaqueCache[brush] > 0;
+
+            ref var b = ref all[brush];
+            bool opaque = false;
+            var mats = GlobalMapData.LoadedMaterials;
+            if (b.RenderPiecewise && b.Faces != null)
+            {
+                foreach (ref readonly Face face in b.Faces.AsSpan())
+                    if (face.FaceIndices != null && face.Drawn && face.Surface < mats.Length && !mats[face.Surface].Transparent) { opaque = true; break; }
+            }
+            else if (b.MatGroups != null)
+            {
+                foreach (ref readonly MatGroup g in b.MatGroups.AsSpan())
+                    if (g.MaterialID < mats.Length && !mats[g.MaterialID].Transparent) { opaque = true; break; }
+            }
+            opaqueCache[brush] = (sbyte)(opaque ? 1 : -1);
+            return opaque;
+        }
+
+        /// <summary>
+        /// Draws a brush for one light: the additive interaction pass (default world shader, the
+        /// brush's own textures) or depth only into a shadow map. Transparent faces are skipped.
+        /// </summary>
+        internal static void DrawBrushLightPass(int brush, bool shadowDepth, RasterizerState rasterizer, RasterizerState noCullRasterizer)
+        {
+            if (brush < 0 || brush >= GlobalMapData.ActiveMap.Brushes.Length) return;
+            ref var brushData = ref GlobalMapData.ActiveMap.Brushes[brush];
+            if (brushData.IsSkybox || brushData.BrushVertexBuffer == null) return;
+
+            var gd = Instance.GraphicsDevice;
+            var shader = Instance.WorldShader;
+            shader.SetTechnique(shadowDepth ? "DepthOnly" : "Interaction");
+            shader.Param("World").SetValue(GetBrushTransform(brush) * WorldMatrix);
+
+            gd.SetVertexBuffer(brushData.BrushVertexBuffer);
+
+            if (brushData.RenderPiecewise)
+            {
+                foreach (ref readonly Face face in brushData.Faces.AsSpan())
+                {
+                    if (face.FaceIndices == null || !face.Drawn) continue;
+                    if (face.Surface >= GlobalMapData.LoadedMaterials.Length) continue;
+                    var mat = GlobalMapData.LoadedMaterials[face.Surface];
+                    if (mat.Transparent) continue;
+
+                    gd.Indices = face.FaceIndices;
+                    DrawLightPassSurface(shader, mat, shadowDepth, rasterizer, noCullRasterizer, face.Indices.Length / 3);
+                }
+            }
+            else if (brushData.MatGroups != null)
+            {
+                foreach (ref readonly MatGroup group in brushData.MatGroups.AsSpan())
+                {
+                    if (group.MaterialID >= GlobalMapData.LoadedMaterials.Length) continue;
+                    var mat = GlobalMapData.LoadedMaterials[group.MaterialID];
+                    if (mat.Transparent) continue;
+
+                    gd.Indices = group.IndexBuffer;
+                    DrawLightPassSurface(shader, mat, shadowDepth, rasterizer, noCullRasterizer, group.IndexBuffer.IndexCount / 3);
+                }
+            }
+        }
+
+        private static void DrawLightPassSurface(ShaderHandle shader, Material mat, bool shadowDepth, RasterizerState rasterizer, RasterizerState noCullRasterizer, int primitives)
+        {
+            if (!shadowDepth) ApplyInteractionTextures(shader, mat);
+            Instance.GraphicsDevice.RasterizerState = mat.NoCull ? noCullRasterizer : rasterizer;
+            shader.ApplyPass(0);
+            Instance.GraphicsDevice.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, primitives);
+            Lighting.LightingStats.CountDraw(shadowDepth);
+        }
+
+        /// <summary>Diffuse/specular/normal maps and alpha clip for an interaction draw.</summary>
+        internal static void ApplyInteractionTextures(ShaderHandle shader, Material mat)
+        {
+            shader.Param("BrushTex").SetValue(ShowBlankTexture ? DimTexture : mat.Texture ?? ErrorTexture);
+            shader.Param("BrushNorm").SetValue(mat.Normal ?? FlatNormalTexture);
+            shader.Param("BrushSpec").SetValue(ShowMaterialShine ? WhiteTexture : mat.Specular ?? BlankSpecTexture);
+            shader.Param("AlphaClip").SetValue(mat.AlphaClip);
+        }
 
         private static int[] multiDrawStartsScratch = new int[256];
         private static int[] multiDrawCountsScratch = new int[256];
@@ -164,7 +322,7 @@ namespace Engine.Rendering
             DepthBufferWriteEnable = false,
         };
 
-        public static Texture2D WhiteTexture, DimTexture, BlackTexture, GreenTexture, PurpleTexture, ErrorTexture, BlobShadowTexture, BlankSpecTexture;
+        public static Texture2D WhiteTexture, DimTexture, BlackTexture, GreenTexture, PurpleTexture, ErrorTexture, BlobShadowTexture, BlankSpecTexture, FlatNormalTexture;
         private static Texture2D loadedLightmapB1;
         private static Texture2D loadedLightmapB2;
         private static Texture2D loadedLightmapB3;
@@ -174,6 +332,53 @@ namespace Engine.Rendering
         public static ShaderHandle[] LoadedWorldShaders;
 
         public static RenderTarget2D ScreenRenderTexture;
+
+        // ---- Internal render resolution (design-rulings: "1024x768p with other SUB 1080p options,
+        // no antialiasing"). The 3D scene and its post (bloom, exposure) render at this size, then
+        // the final pass scales it to the window; the HUD draws after that, at window resolution.
+
+        /// <summary>Internal render height in pixels (768 = 1024x768 at 4:3); 0 = the window's own size.</summary>
+        public readonly static CVarInt RenderResolution = new CVarInt("r_renderres", 768);
+        /// <summary>Upscale filter for the internal image: false = sharp nearest-neighbour, true = linear.</summary>
+        public readonly static CVarBool UpscaleLinear = new CVarBool("r_upscalelinear", false);
+        /// <summary>Preset heights offered in the options menu (0 = native).</summary>
+        public static readonly int[] RenderResolutionPresets = { 480, 600, 720, 768, 900, 0 };
+        /// <summary>Raised after the screen-sized targets are rebuilt (post effects resize on it).</summary>
+        public static event Action RenderTargetsRecreated;
+        private static int appliedRenderResolution = int.MinValue;
+
+        // ---- Window mode and target display. Borderless (the default) is a frameless window
+        // covering the display at its desktop resolution, with no mode switch.
+        public enum WindowModes { Windowed = 0, Borderless = 1, Exclusive = 2 }
+        public static WindowModes WindowMode = WindowModes.Borderless;
+        /// <summary>SDL display index to open on (-1 = primary). Set by -display.</summary>
+        public static int TargetDisplay = -1;
+        /// <summary>Set when -windowmode / -display were given on the command line; they win over settings.</summary>
+        public static bool WindowModeFromCommandLine;
+
+        public static void ChangeWindowMode(WindowModes mode)
+        {
+            if (WindowModeFromCommandLine) return;
+            WindowMode = mode;
+            GameSettings.Settings["windowMode"] = (Int64)(int)mode;
+            needsDisplayRebuild = true;
+        }
+
+        /// <summary>
+        /// The internal size: the chosen height (never above the window's), with the width that
+        /// keeps the window's aspect, so wide windows get a wide image instead of letterboxing.
+        /// </summary>
+        public static Point InternalResolution
+        {
+            get
+            {
+                int h = RenderResolution;
+                if (h <= 0 || h >= Height)
+                    return new Point(Math.Max(1, (int)(Width * ResolutionScalar)), Math.Max(1, (int)(Height * ResolutionScalar)));
+                int w = (int)MathF.Round(h * (float)Width / Math.Max(1, Height));
+                return new Point(Math.Max(1, w), Math.Max(1, h));
+            }
+        }
         private static RenderTarget2D reflectionRenderTexture;
         private static RenderTarget2D refractionRenderTexture;
         private static BasicEffect basicShader;
@@ -247,6 +452,18 @@ namespace Engine.Rendering
         public static bool IsLeafInSkyPVS(uint leaf) => leaf < (uint)(skyPvsBits.Length << 6) && Bitset.Get(skyPvsBits, (int)leaf);
         public static bool IsAnyLeafInMainPVS(ulong[] leafBits) => Bitset.Intersects(leafBits, mainPvsBits);
         public static bool IsAnyLeafInSkyPVS(ulong[] leafBits) => Bitset.Intersects(leafBits, skyPvsBits);
+
+        /// <summary>True if the camera's leaf can see any leaf that shows sky (TDM parallelSky start condition).</summary>
+        public static bool IsAnyLeafWithSkyInMainPVS()
+        {
+            if (!LoadedMapHasVis || VisRoot.VisLeaves == null || previousCameraLeaf >= VisRoot.VisLeaves.Length) return true;
+            var leaf = VisRoot.VisLeaves[previousCameraLeaf];
+            if (leaf == null) return true;
+            if (leaf.HasSkybox) return true;
+            foreach (var visible in leaf.PVS)
+                if (VisRoot.VisLeaves[visible]?.HasSkybox == true) return true;
+            return false;
+        }
 
         // reflections
         private static List<PlanarReflectorGroup> reflectorGroups = new();
@@ -504,22 +721,14 @@ namespace Engine.Rendering
                 OnSelectionChanged = i => ChangeDisplayMode(ValidDisplayModes[i])
             });
 
+            // Replaces the old anti-aliasing option: no AA, a low internal resolution instead.
             GameSettings.RegisterOption(OptionsTab.Video, new ComboBoxOption
             {
-                OptionLabel = "Anti-Aliasing",
-                GameOption = "aaMode",
-                Items = new[] { "None", "2x MSAA", "4x MSAA", "8x MSAA" },
-                GetCurrentIndex = () => aaCount switch { 2 => 1, 4 => 2, 8 => 3, _ => 0 },
-                OnSelectionChanged = i =>
-                {
-                    switch (i)
-                    {
-                        case 0: ChangeAAMode(false, 0); break;
-                        case 1: ChangeAAMode(true, 2); break;
-                        case 2: ChangeAAMode(true, 4); break;
-                        case 3: ChangeAAMode(true, 8); break;
-                    }
-                }
+                OptionLabel = "Render Resolution",
+                GameOption = "renderRes",
+                Items = RenderResolutionPresets.Select(h => h == 0 ? "Native" : $"{h}p").ToArray(),
+                GetCurrentIndex = () => Math.Max(0, Array.IndexOf(RenderResolutionPresets, (int)RenderResolution)),
+                OnSelectionChanged = i => ChangeRenderResolution(RenderResolutionPresets[i])
             });
 
             GameSettings.RegisterOption(OptionsTab.Video, new ComboBoxOption
@@ -578,24 +787,14 @@ namespace Engine.Rendering
                 OnChanged = val => ChangeVsync(val)
             });
 
-            GameSettings.RegisterOption(OptionsTab.Video, new ToggleOption
+            // Replaces the old "Windowed Mode" toggle (the windowedMode setting still loads).
+            GameSettings.RegisterOption(OptionsTab.Video, new ComboBoxOption
             {
-                OptionLabel = "Windowed Mode",
-                GameOption = "windowedMode",
-                OnLabel = "On",
-                OffLabel = "Off",
-                GetCurrentValue = () => GameSettings.Settings.TryGetValue("windowedMode", out var v)
-                                        && v is bool b && b,
-                OnChanged = val =>
-                {
-                    //if(val != (bool)Convert.ChangeType(GameSettings.Settings["windowedMode"],typeof(bool)) && val == false)
-                    //{
-                    //    ChangeDisplayMode(GraphicsAdapter.DefaultAdapter.CurrentDisplayMode);
-                    //}
-
-                    Instance.IsFullscreen = !val;
-                    GameSettings.Settings["windowedMode"] = val;
-                }
+                OptionLabel = "Window Mode",
+                GameOption = "windowMode",
+                Items = new[] { "Windowed", "Borderless", "Exclusive Fullscreen" },
+                GetCurrentIndex = () => (int)WindowMode,
+                OnSelectionChanged = i => ChangeWindowMode((WindowModes)i)
             });
         }
         /// <summary>
@@ -607,6 +806,8 @@ namespace Engine.Rendering
             DimTexture    = new Texture2D(Instance.GraphicsDevice, 1, 1);
             BlackTexture  = new Texture2D(Instance.GraphicsDevice, 1, 1);
             BlankSpecTexture = new Texture2D(Instance.GraphicsDevice, 1,1);
+            FlatNormalTexture = new Texture2D(Instance.GraphicsDevice, 1, 1);
+            FlatNormalTexture.SetData(new Color[1] { new Color(128, 128, 255) });
             GreenTexture  = new Texture2D(Instance.GraphicsDevice, 1, 1);
             PurpleTexture = new Texture2D(Instance.GraphicsDevice, 1, 1);
             ErrorTexture = new Texture2D(Instance.GraphicsDevice, 16, 16);
@@ -701,10 +902,11 @@ namespace Engine.Rendering
         /// <param name="count"></param>
         public static void ChangeAAMode(bool enabled, int count)
         {
+            // No anti-aliasing (design-rulings): MSAA stays off whatever the settings file says.
             needsDisplayRebuild = true;
-            aaEnabled = enabled;
-            aaCount = count;
-            GameSettings.Settings["aaMode"] = (Int64)count;
+            aaEnabled = false;
+            aaCount = 0;
+            GameSettings.Settings["aaMode"] = (Int64)0;
         }
 
         /// <summary>
@@ -823,11 +1025,28 @@ namespace Engine.Rendering
             Width = ActiveDisplayMode.Width;
             Height = ActiveDisplayMode.Height;
 
+            // The display to open on: the -display one, else the primary.
+            int display = TargetDisplay >= 0 && TargetDisplay < SDLDisplay.DisplayCount ? TargetDisplay : 0;
+            var bounds = SDLDisplay.GetBounds(display);
+            bool borderless = WindowMode == WindowModes.Borderless;
+            if (borderless)
+            {
+                // Frameless window over the whole display at its desktop size, no mode switch.
+                Width = bounds.w;
+                Height = bounds.h;
+            }
+            else if (WindowMode == WindowModes.Windowed)
+            {
+                Width = Math.Min(Width, bounds.w);
+                Height = Math.Min(Height, bounds.h);
+            }
+
             GraphicsDeviceManager.PreferredBackBufferHeight = Height;
             GraphicsDeviceManager.PreferredBackBufferWidth = Width;
 
-            GraphicsDeviceManager.HardwareModeSwitch = Instance.IsFullscreen;
-            GraphicsDeviceManager.IsFullScreen = Instance.IsFullscreen;
+            GraphicsDeviceManager.HardwareModeSwitch = WindowMode == WindowModes.Exclusive;
+            GraphicsDeviceManager.IsFullScreen = WindowMode == WindowModes.Exclusive;
+            Instance.Window.IsBorderless = borderless;
 
             // MSAA is done for the screen textures already
             GraphicsDeviceManager.PreferMultiSampling = false; 
@@ -836,6 +1055,14 @@ namespace Engine.Rendering
             RecalculateRenderTargets();
 
             GraphicsDeviceManager.ApplyChanges();
+            DisplaySelect.AfterRebuild();   // -display puts the window on one monitor
+
+            if (WindowMode != WindowModes.Exclusive)
+            {
+                Instance.Window.Position = borderless
+                    ? new Point(bounds.x, bounds.y)
+                    : new Point(bounds.x + (bounds.w - Width) / 2, bounds.y + (bounds.h - Height) / 2);
+            }
 
             needsDisplayRebuild = false;
         }
@@ -844,15 +1071,29 @@ namespace Engine.Rendering
         /// </summary>
         public static void RecalculateRenderTargets()
         {
-            ScreenRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, (int)(Width * ResolutionScalar), (int)(Height * ResolutionScalar), false, SurfaceFormat.HdrBlendable, DepthFormat.Depth24, aaCount, RenderTargetUsage.PlatformContents);
-            reflectionRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, (int)(Width * ResolutionScalar), (int)(Height * ResolutionScalar), false, SurfaceFormat.HdrBlendable, DepthFormat.Depth24, 0, RenderTargetUsage.PlatformContents);
-            refractionRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, (int)(Width * ResolutionScalar), (int)(Height * ResolutionScalar), false, SurfaceFormat.HdrBlendable, DepthFormat.None, 0, RenderTargetUsage.PlatformContents);
+            // Internal resolution, never multisampled (no anti-aliasing).
+            var size = InternalResolution;
+            appliedRenderResolution = RenderResolution;
+            ScreenRenderTexture?.Dispose();
+            reflectionRenderTexture?.Dispose();
+            refractionRenderTexture?.Dispose();
+            ScreenRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, size.X, size.Y, false, SurfaceFormat.HdrBlendable, DepthFormat.Depth24, 0, RenderTargetUsage.PlatformContents);
+            reflectionRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, size.X, size.Y, false, SurfaceFormat.HdrBlendable, DepthFormat.Depth24, 0, RenderTargetUsage.PlatformContents);
+            refractionRenderTexture = new RenderTarget2D(Instance.GraphicsDevice, size.X, size.Y, false, SurfaceFormat.HdrBlendable, DepthFormat.None, 0, RenderTargetUsage.PlatformContents);
 
             PixelSize = new Vector2
             {
-                X = (1f / (Width)),
-                Y = (1f / (Height))
+                X = (1f / size.X),
+                Y = (1f / size.Y)
             };
+            RenderTargetsRecreated?.Invoke();
+        }
+
+        /// <summary>Sets the internal render height (0 = native) and rebuilds the targets.</summary>
+        public static void ChangeRenderResolution(int height)
+        {
+            MainEngine.Instance.Console.Execute($"r_renderres {height}");
+            GameSettings.Settings["renderRes"] = (Int64)height;
         }
 
         public static Texture2D TakeScreenshot(int? widthOverride = null, int? heightOverride = null)
@@ -942,7 +1183,8 @@ namespace Engine.Rendering
             }
             if (ShowFPS)
             {
-                ImGui.Begin("FPS", ImGuiWindowFlags.AlwaysAutoResize);
+                ImGui.SetNextWindowPos(new System.Numerics.Vector2(MainEngine.Instance.GraphicsDevice.Viewport.Width - 8, 8), ImGuiCond.Always, new System.Numerics.Vector2(1, 0));   // top right
+                ImGui.Begin("FPS", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoFocusOnAppearing);   // no title bar flicking blue on focus
 
                 fpsTracker.DrawFps(Vector2.One*24,Color.White);
 
@@ -968,6 +1210,8 @@ namespace Engine.Rendering
             faceToGroupLookup.Clear();
 
             ClearLeafGeometryCaches();
+
+            Lighting.LightManager.OnMapLoaded();
         }
 
         public static void RegisterPlanarReflectors()
@@ -1059,8 +1303,8 @@ namespace Engine.Rendering
                 QualityLevel.High => 0.5f,
                 _ => 0.25f
             };
-            int targetWidth = Math.Max(1, (int)(Width * ResolutionScalar * scalar));
-            int targetHeight = Math.Max(1, (int)(Height * ResolutionScalar * scalar));
+            int targetWidth = Math.Max(1, (int)(InternalResolution.X * scalar));
+            int targetHeight = Math.Max(1, (int)(InternalResolution.Y * scalar));
 
             if (group.ReflectionTarget != null && !group.ReflectionTarget.IsDisposed &&
                 group.ReflectionTarget.Width == targetWidth && group.ReflectionTarget.Height == targetHeight)
@@ -1113,6 +1357,46 @@ namespace Engine.Rendering
             Instance.GraphicsDevice.SamplerStates[1] = WorldTextureSamplerState;
             PrepareWorldShaders();
         }
+        /// <summary>
+        /// Uploads this frame's base-pass lighting (ambient colour, baked switch) and the forward
+        /// light fallback to every shader that lights surfaces.
+        /// </summary>
+        public static void ApplyFrameLighting()
+        {
+            // With per-light passes on, opaque surfaces take no forward lights; transparents,
+            // decals and particles switch them on (SetForwardLightsForTransparents).
+            bool forward = !Lighting.InteractionRenderer.Enabled;
+            foreach (var shader in LoadedWorldShaders) Lighting.LightManager.ApplyForwardLights(shader, forward);
+            Lighting.LightManager.ApplyForwardLights(Instance.TerrainShader, forward);   // lit per light
+            Lighting.LightManager.ApplyForwardLights(Instance.PropModelShader, forward);
+            Lighting.LightManager.ApplyForwardLights(DecalManager.Shader);
+            Lighting.LightManager.ApplyBaseLighting((ShaderHandle)AssetManager.GetAsset("modelDefaultShader"));
+            Lighting.LightManager.ApplyBaseLighting((ShaderHandle)AssetManager.GetAsset("skinnedModelDefaultShader"));
+        }
+
+        /// <summary>
+        /// Transparent surfaces, decals and particles can't take additive light passes, so they
+        /// use the nearest few visible lights directly (unshadowed). Opaque surfaces don't.
+        /// </summary>
+        public static void SetForwardLightsForTransparents(bool on)
+        {
+            if (!Lighting.InteractionRenderer.Enabled) return;
+            int count = on ? Lighting.LightManager.ForwardCount : 0;
+            foreach (var shader in LoadedWorldShaders) shader.Param("realtimeLightCount").SetValue(count);
+            Instance.PropModelShader.Param("realtimeLightCount").SetValue(count);
+        }
+
+        internal static void Instance_WorldShaderViewProjection(Matrix view, Matrix projection)
+        {
+            Instance.WorldShader.Param("View").SetValue(view);
+            Instance.WorldShader.Param("Projection").SetValue(projection);
+        }
+
+        internal static void ApplyMaterialTechniqueDefault(ShaderHandle shader)
+        {
+            shader.SetTechnique(techniqueNames[(int)ShaderQuality * 2]);
+        }
+
         public static void PrepareWorldShaders()
         {
             foreach (var shader in LoadedWorldShaders)
@@ -1153,14 +1437,18 @@ namespace Engine.Rendering
 
             var shader = Instance.PostProcessingShader;
             shader.Param("ScreenTexture").SetValue(ScreenRenderTexture);
-            shader.Param("DepthTexture").SetValue(ScreenRenderTexture.DepthTexture);
+            shader.Param("DepthTexture").SetValue(Lighting.ShadowMaps.ShowMap && Lighting.ShadowMaps.DebugMap != null ? Lighting.ShadowMaps.DebugMap : ScreenRenderTexture.DepthTexture);
+            shader.Param("DebugShowDepth").SetValue((bool)ShowDepth);
+            shader.Param("cameraNear").SetValue(CameraNear);
+            shader.Param("cameraFar").SetValue(CameraFar);
 
             EnsurePostFXQuad(Instance.GraphicsDevice);
             Instance.GraphicsDevice.SetVertexBuffer(postFXQuad);
             Instance.GraphicsDevice.RasterizerState = RasterizerState.CullNone;
             Instance.GraphicsDevice.BlendState = BlendState.Opaque;
             Instance.GraphicsDevice.DepthStencilState = DepthStencilState.None;
-            Instance.GraphicsDevice.SamplerStates[0] = ScreenTextureSamplerState;
+            // Upscale from the internal resolution: sharp nearest-neighbour by default.
+            Instance.GraphicsDevice.SamplerStates[0] = UpscaleLinear ? SamplerState.LinearClamp : SamplerState.PointClamp;
             Instance.GraphicsDevice.Viewport = new Viewport(Instance.GraphicsDevice.PresentationParameters.Bounds);
 
             shader.RenderEachPass(() => Instance.GraphicsDevice.DrawPrimitives(PrimitiveType.TriangleList, 0, 2));
@@ -1182,7 +1470,10 @@ namespace Engine.Rendering
         /// <param name="time">Needed by other functions called here that are rooted in MonoGame itself, not very important.</param>
         public static void Render(GameTime time)
         {
+            if (appliedRenderResolution != RenderResolution) RecalculateRenderTargets();
+            GLSLEffectParameter.CacheUniforms = UniformCache;
             LightGroupRuntime.Update(Instance.GraphicsDevice, Instance.SpriteBatch, time);
+            Lighting.InteractionRenderer.BeginFrame();
             Instance.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
             Instance.GraphicsDevice.BlendState = BlendState.Opaque;
 
@@ -1239,7 +1530,7 @@ namespace Engine.Rendering
                     Instance.GraphicsDevice.Clear(ClearOptions.DepthBuffer | ClearOptions.Target, Color.Black, Instance.GraphicsDevice.Viewport.MaxDepth, 0);
                 }
 
-                RenderWorld(time, CameraPosition, renderDecalsAndParticles: true, flipWinding: false, drawSkybox: true, allow3DSkybox: true, ref skyboxWasVisible);
+                RenderWorld(time, CameraPosition, renderDecalsAndParticles: true, flipWinding: false, drawSkybox: true, allow3DSkybox: true, ref skyboxWasVisible, mainView: true);
 
                 //PortalCulling.ClearDebugScreenLines();
 
@@ -1264,6 +1555,11 @@ namespace Engine.Rendering
                 {
                     EntityManager.RenderEntities(time, true);
                 }
+
+                // Light what the deferred entities just drew, then hand the rest to the forward path.
+                Lighting.InteractionRenderer.Flush();
+                SetForwardLightsForTransparents(true);
+                Lighting.InteractionRenderer.Recording = false;
 
                 using (RenderTimings.Section(TimingSection.TransparentModels))
                 {
@@ -1493,8 +1789,9 @@ namespace Engine.Rendering
                 Instance.SpriteBatch.End();
             }
         }
-        private static void RenderWorld(GameTime time, Vector3 pvsOrigin, bool renderDecalsAndParticles, bool flipWinding, bool drawSkybox, bool allow3DSkybox, ref bool cachedSkyboxWasVisible, Matrix? skyboxProjection = null, bool renderEntities = true, bool? skyboxFlipWinding = null)
+        private static void RenderWorld(GameTime time, Vector3 pvsOrigin, bool renderDecalsAndParticles, bool flipWinding, bool drawSkybox, bool allow3DSkybox, ref bool cachedSkyboxWasVisible, Matrix? skyboxProjection = null, bool renderEntities = true, bool? skyboxFlipWinding = null, bool mainView = false)
         {
+            if (mainView) SetForwardLightsForTransparents(false);
             const float skyboxSize = 1 / 16f;
             bool skyFlip = skyboxFlipWinding ?? flipWinding;
 
@@ -1618,6 +1915,9 @@ namespace Engine.Rendering
 
             TransparentRenderQueue.BuildLeafOrder(previousCameraLeaf);
 
+            // From here on the main view's opaque draws are recorded for the per-light passes.
+            if (mainView) Lighting.InteractionRenderer.Recording = true;
+
             Instance.GraphicsDevice.Clear(ClearOptions.DepthBuffer, Color.Black, Instance.GraphicsDevice.Viewport.MaxDepth, 0);
             Instance.GraphicsDevice.DepthStencilState = DepthStencilState.Default;
 
@@ -1673,14 +1973,29 @@ namespace Engine.Rendering
             {
                 using (RenderTimings.Section(TimingSection.Entities))
                 {
+                    Lighting.DetailBatch.CollectBase = mainView && !flipWinding && UseDetailBatchBase && CurrentWireframeDisplayMode < 3;
                     EntityManager.RenderEntities(time, false, flipWinding);
+                    if (Lighting.DetailBatch.CollectBase) DrawDetailBatchBase();
+                    Lighting.DetailBatch.CollectBase = false;
                 }
+            }
+
+            if (mainView)
+            {
+                // Every visible light, additively, over the opaque surfaces drawn so far.
+                using (RenderTimings.Section(TimingSection.Lighting))
+                {
+                    Lighting.InteractionRenderer.Flush();
+                }
+                SetForwardLightsForTransparents(true);
             }
 
             using (RenderTimings.Section(TimingSection.TransparentModels))
             {
                 TransparentRenderQueue.RenderAll();
             }
+
+            if (mainView) SetForwardLightsForTransparents(false);
 
             if (renderDecalsAndParticles)
             {
@@ -2598,6 +2913,50 @@ namespace Engine.Rendering
             }
         }
 
+        /// <summary>r_detailbatch: the main view draws detail brushes through the batch (0 = one draw per brush per material, as before).</summary>
+        public readonly static CVarBool UseDetailBatchBase = new CVarBool("r_detailbatch", true);
+        /// <summary>r_uniformcache: shader passes only send uniforms that changed (0 = send all of them every draw, as before).</summary>
+        public readonly static CVarBool UniformCache = new CVarBool("r_uniformcache", true);
+
+        /// <summary>
+        /// The base pass of the detail brushes the main view marked this frame: one draw per material
+        /// from the shared detail vertex buffer, with what DrawBrush sets for an opaque material
+        /// group. Batched brushes are never piecewise, and DrawBrush gives a material group the
+        /// sky cubemap (CubemapHandler.GetFaceCubemap returns none for face -1), so the batch does too.
+        /// </summary>
+        private static void DrawDetailBatchBase()
+        {
+            var ib = Lighting.DetailBatch.TakeBase();
+            if (ib == null) return;
+            var gd = Instance.GraphicsDevice;
+            var cullmode = gd.RasterizerState;
+            gd.SetVertexBuffer(Lighting.DetailBatch.VertexBuffer);
+            gd.Indices = ib;
+            gd.DepthStencilState = DepthStencilState.Default;
+            var sky = Skybox.GetSkyTexture();
+
+            foreach (var (material, start, count) in Lighting.DetailBatch.BaseRanges)
+            {
+                var mat = GlobalMapData.LoadedMaterials[material];
+                var shader = (ShaderHandle)mat.Shader ?? Instance.WorldShader;
+                ApplyMaterialTechnique(mat, shader);
+                shader.Param("DisableLighting").SetValue(false);
+                shader.Param("cubemap").SetValue(sky);
+                shader.Param("cubemapSize").SetValue(128 >> (ShowMaterialShine ? 0 : 3));
+                shader.Param("World").SetValue(WorldMatrix);
+                shader.Param("BrushTex").SetValue(ShowBlankTexture ? DimTexture : mat.Texture);
+                shader.Param("BrushNorm").SetValue(mat.Normal);
+                shader.Param("BrushSpec").SetValue(ShowMaterialShine ? WhiteTexture : mat.Specular);
+                foreach (var tex in mat.GetExtraTextures()) shader.Param(tex.Key).SetValue(tex.Value);
+
+                // world brushes' winding (RenderEntities sets this around each brush entity)
+                gd.RasterizerState = mat.NoCull ? RasterizerState.CullNone : RasterizerState.CullClockwise;
+                int s = start, n = count / 3;
+                shader.RenderEachPass(() => gd.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, s, n));
+            }
+            gd.RasterizerState = cullmode;
+        }
+
         /// <summary>
         /// Draws a <see cref="Brush"/>.
         /// </summary>
@@ -2608,6 +2967,10 @@ namespace Engine.Rendering
                 return;
 
             ref var brushData = ref GlobalMapData.ActiveMap.Brushes[brush];
+            // world bounds once: the light passes and the view cull both use them
+            var worldBounds = brushData.IsEntity ? GetBrushWorldBounds(brush) : GlobalMapData.ActiveMap.BrushBounds[brush];
+
+            if (!drawWireframe && !brushData.IsSkybox) Lighting.InteractionRenderer.RecordBrush(brush, worldBounds);
 
             var cullmode = Instance.GraphicsDevice.RasterizerState;
 
@@ -2615,6 +2978,17 @@ namespace Engine.Rendering
             if (!brushData.IsEntity &&
                 CameraBoundingFrustum.Contains(GlobalMapData.ActiveMap.BrushBounds[brush]) == ContainmentType.Disjoint)
                 return;
+            // Brush entities (detail brushes, doors, glass) are culled to the view too; they were
+            // drawn whenever their leaf was in the PVS, even behind the camera. Off-screen ones
+            // still cast shadows (they were recorded above).
+            if (brushData.IsEntity && !drawWireframe &&
+                (CameraBoundingFrustum.Contains(worldBounds) == ContainmentType.Disjoint || BoxOcclusion.IsOccluded(worldBounds, 4)))
+                return;
+
+            // Detail brushes in the main view: their opaque surfaces go in one batched draw per
+            // material (DrawDetailBatchBase), the batch the light passes already use.
+            bool batchedBase = !drawWireframe && Lighting.DetailBatch.CollectBase && Lighting.DetailBatch.IsBatched(brush);
+            if (batchedBase) Lighting.DetailBatch.MarkBase(brush);
 
             var brushTranslation = Matrix.CreateTranslation(GlobalMapData.ActiveMap.Brushes[brush].Position);
 
@@ -2802,6 +3176,8 @@ namespace Engine.Rendering
                     foreach (ref readonly MatGroup group in GlobalMapData.ActiveMap.Brushes[brush].MatGroups.AsSpan())
                     {
                         var mat = GlobalMapData.LoadedMaterials[group.MaterialID];
+
+                        if (batchedBase && Lighting.DetailBatch.BaseBatchable(group.MaterialID)) continue;   // drawn by the batch
 
                         if (!mat.Transparent)
                         {
@@ -3021,7 +3397,13 @@ public class SimpleFps
     {
         msg = $" Fps (instant): {instantFps:F1}\n" +
               $" Fps (smooth): {lastFps:F1}\n" +
-              $" Fps max setting: {MainEngine.MaxFPS.GetValue():F1}\n";
+              $" Fps max setting: {MainEngine.MaxFPS.GetValue():F1}\n" +
+              PoseLine(MainEngine.Instance.CameraPosition, MainEngine.Instance.CameraForward) + Engine.Rendering.DebugOverlay.Lines();   // where you stand, and the game's lines
+
+    /// <summary>x y z yaw pitch, as the setpos console command and Rockwall's -camera take them.</summary>
+    static string PoseLine(Vector3 p, Vector3 f) => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        " setpos {0:0.00} {1:0.00} {2:0.00} {3:0.0} {4:0.0}\n", p.X, p.Y, p.Z,
+        MathHelper.ToDegrees(MathF.Atan2(-f.X, -f.Z)), MathHelper.ToDegrees(MathF.Asin(Math.Clamp(f.Y, -1f, 1f))));
 
         ImGui.Text(msg);
         frames++;

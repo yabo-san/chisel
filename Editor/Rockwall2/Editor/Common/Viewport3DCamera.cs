@@ -26,6 +26,22 @@ public static class Viewport3DCamera
 
     static float yaw, pitch;
 
+    /// <summary>View angles in degrees, the same convention as the player's (CreateFromYawPitchRoll).</summary>
+    public static float Yaw => yaw;
+    public static float Pitch => pitch;
+
+    /// <summary>Puts the camera at a pose at once (test driver, camera sync).</summary>
+    public static void SetPose(Vector3 pos, float newYaw, float newPitch)
+    {
+        position = pos;
+        velocity = Vector3.Zero;
+        yaw = newYaw;
+        pitch = newPitch;
+        rotation = Quaternion.CreateFromYawPitchRoll(MathHelper.ToRadians(yaw), MathHelper.ToRadians(pitch), 0);
+        viewMatrix = Matrix.CreateTranslation(-position) * Matrix.Invert(Matrix.CreateFromQuaternion(rotation));
+        worldMatrix = Matrix.CreateWorld(Vector3.Zero, Vector3.Forward, Vector3.Up);
+    }
+
     public static float FOV
     {
         get

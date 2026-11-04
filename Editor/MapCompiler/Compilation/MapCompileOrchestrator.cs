@@ -46,7 +46,8 @@ namespace MapCompiler
             Color[] matColors,
             string mapPath,
             int lightmapUnitSize,
-            bool fastVis)
+            bool fastVis,
+            bool bakeLighting = false)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
 
@@ -306,11 +307,15 @@ namespace MapCompiler
             var finalLeafPolys = CompileLeafPolygons(workingLeafPolys, visData.Leaves.Length);
             CompilerConsole.Stat("Leaf polys", finalLeafPolys.polys.Length);
 
-            CompilerConsole.Header("Radiosity Patches");
-            CompilerConsole.Step("Computing patches...");
+            Patch[] patches = Array.Empty<Patch>();
+            if (bakeLighting)
+            {
+                CompilerConsole.Header("Radiosity Patches");
+                CompilerConsole.Step("Computing patches...");
 
-            Patch[] patches = PatchSystem.BuildPatches(brushes, terrains, lightmapResolution, lightmapUnitSize, matColors);
-            CompilerConsole.Stat("Total patches", patches.Length);
+                patches = PatchSystem.BuildPatches(brushes, terrains, lightmapResolution, lightmapUnitSize, matColors);
+                CompilerConsole.Stat("Total patches", patches.Length);
+            }
 
 
             CompilerConsole.Header("Lighting Preamble");
@@ -326,101 +331,133 @@ namespace MapCompiler
             var (staticLights, groupedLights) = BucketLightsByTarget(allLights, lightGroups);
             CompilerConsole.Stat("Static lights", staticLights.Count);
 
+            List<MapPropModel> models = null;
+            string[] lightGroupKeys;
+            LightNodeBundle[] bakedLightNodes;
 
-            var faceVBounds = PrecomputeFaceBounds(brushes, lightmapResolution);
-            GlobalMapData.ActiveMap = new Map { Brushes = brushes, BrushBounds = brushBounds };
-
-            int totalLuxels = lightmapResolution * lightmapResolution;
-
-            CompilerConsole.Step("Building non-BSP shadow mesh...");
-            TriangleOccluder.Build(terrains, brushes, entities, brushOwner);
-
-            Vector3[] patchCenters = new Vector3[patches.Length];
-            for (int p = 0; p < patches.Length; p++)
-                patchCenters[p] = patches[p].center;
-
-            var spatialGrid = new PatchSpatialGrid(patchCenters, 16f);
-
-            GpuLightmapper gpu = GpuLightmapper.TryCreate();
-            bool useGPU = gpu != null;
-
-            ModelTracker.LoadAll(entities);
-
-
-            CompilerConsole.Header("Baking Light");
-
-            var lmB1 = new LightmapColor[totalLuxels];
-            var lmB2 = new LightmapColor[totalLuxels];
-            var lmB3 = new LightmapColor[totalLuxels];
-
-            var lightBakeCtx = new LightBakeContext
+            if (!bakeLighting)
             {
-                Brushes = brushes,
-                Terrains = terrains,
-                MatColors = matColors,
-                BrushBounds = brushBounds,
-                LightmapResolution = lightmapResolution,
-                LightmapUnitSize = lightmapUnitSize,
-                FaceVBounds = faceVBounds,
-                SmoothedNormals = smoothedNormals,
-                PatchCenters = patchCenters,
-                SpatialGrid = spatialGrid,
-                LightNodes = lightNodes,
-                AllLights = allLights,
-                StaticLights = staticLights,
-                LightGroups = lightGroups,
-                GroupedLights = groupedLights,
-                VisData = visData,
-            };
+                // Every light is dynamic and shadow-mapped at runtime (design-rulings.md: nothing
+                // baked), so the radiosity/lightmap/SH bake is skipped and no .clm is written.
+                // Set the bakeLighting=true environment variable to bake lightmaps anyway.
+                CompilerConsole.Header("Lighting");
+                CompilerConsole.Step("Skipping the light bake (all lights are dynamic)...");
 
-            BakedLighting baked;
-            GpuBuffer modelTexelHomePatchBuffer = null;
-            Vector3[] modelPatchFinalArr = null;
-            Vector3 modelAmbientColor = Vector3.Zero;
-            float modelAmbientIntensity = 0f;
+                var staleArchive = Path.ChangeExtension(mapPath, ".clm");
+                if (File.Exists(staleArchive)) File.Delete(staleArchive);
 
-            if (useGPU)
-            {
-                var gpuResult = BakeLightingGpu(gpu, lightBakeCtx, patches, absoluteMin, absoluteMax, lmB1, lmB2, lmB3);
-                baked = gpuResult.Baked;
-                modelTexelHomePatchBuffer = gpuResult.TexelHomePatchBuffer;
-                modelPatchFinalArr = gpuResult.PatchFinalArr;
-                modelAmbientColor = gpuResult.AmbientColor;
-                modelAmbientIntensity = gpuResult.AmbientIntensity;
+                GlobalMapData.ActiveMap = new Map { Brushes = brushes, BrushBounds = brushBounds };
+                TriangleOccluder.Build(terrains, brushes, entities, brushOwner);
+                ModelTracker.LoadAll(entities);
+                if (ModelTracker.Any)
+                {
+                    CompilerConsole.Step("Building detail models...");
+                    models = ModelTracker.ConcatModels(allLights);
+                }
+
+                lightGroupKeys = lightGroups.Select(g => g.archiveKey).ToArray();
+                bakedLightNodes = Array.Empty<LightNodeBundle>();
             }
             else
             {
-                baked = BakeLightingCpu(lightBakeCtx, ref patches, lmB1, lmB2, lmB3);
-            }
 
-            //CompilerConsole.Step("Stitching lightmap seams...");
-            //LightmapSeamStitcher.Stitch(brushes, lmB1, lmB2, lmB3, lightmapResolution);
+                var faceVBounds = PrecomputeFaceBounds(brushes, lightmapResolution);
+                GlobalMapData.ActiveMap = new Map { Brushes = brushes, BrushBounds = brushBounds };
 
-            CompilerConsole.Step("Writing...");
+                int totalLuxels = lightmapResolution * lightmapResolution;
 
-            var (lmNormal, lmTangent, lmBinormal) = LightmapWriter.WritePixels(lmB1, lmB2, lmB3, lightmapResolution);
-            (lmNormal, lmTangent, lmBinormal) = LightmapWriter.ApplyBilateralFilter(lmNormal, lmTangent, lmBinormal);
+                CompilerConsole.Step("Building non-BSP shadow mesh...");
+                TriangleOccluder.Build(terrains, brushes, entities, brushOwner);
 
-            CompilerConsole.Header("Output");
-            CompilerConsole.Step("Saving lightmap archive (.clm)...");
-            LightmapWriter.SaveLightmapArchive(lmNormal, lmTangent, lmBinormal, baked.GroupLayers, mapPath);
+                Vector3[] patchCenters = new Vector3[patches.Length];
+                for (int p = 0; p < patches.Length; p++)
+                    patchCenters[p] = patches[p].center;
+
+                var spatialGrid = new PatchSpatialGrid(patchCenters, 16f);
+
+                GpuLightmapper gpu = GpuLightmapper.TryCreate();
+                bool useGPU = gpu != null;
+
+                ModelTracker.LoadAll(entities);
 
 
-            GlobalMapData.ActiveMap.LightNodes = lightNodes.ToArray();
-            List<MapPropModel> models = null;
-            if(ModelTracker.Any)
-            {
-                CompilerConsole.Step("Baking detail models...");
+                CompilerConsole.Header("Baking Light");
 
-                models = useGPU
-                    ? ModelTracker.ConcatModelsGpu(gpu, allLights, modelTexelHomePatchBuffer, modelPatchFinalArr, lightmapResolution, modelAmbientColor, modelAmbientIntensity)
-                    : ModelTracker.ConcatModels(allLights);
+                var lmB1 = new LightmapColor[totalLuxels];
+                var lmB2 = new LightmapColor[totalLuxels];
+                var lmB3 = new LightmapColor[totalLuxels];
+
+                var lightBakeCtx = new LightBakeContext
+                {
+                    Brushes = brushes,
+                    Terrains = terrains,
+                    MatColors = matColors,
+                    BrushBounds = brushBounds,
+                    LightmapResolution = lightmapResolution,
+                    LightmapUnitSize = lightmapUnitSize,
+                    FaceVBounds = faceVBounds,
+                    SmoothedNormals = smoothedNormals,
+                    PatchCenters = patchCenters,
+                    SpatialGrid = spatialGrid,
+                    LightNodes = lightNodes,
+                    AllLights = allLights,
+                    StaticLights = staticLights,
+                    LightGroups = lightGroups,
+                    GroupedLights = groupedLights,
+                    VisData = visData,
+                };
+
+                BakedLighting baked;
+                GpuBuffer modelTexelHomePatchBuffer = null;
+                Vector3[] modelPatchFinalArr = null;
+                Vector3 modelAmbientColor = Vector3.Zero;
+                float modelAmbientIntensity = 0f;
 
                 if (useGPU)
                 {
-                    modelTexelHomePatchBuffer.Dispose();
-                    gpu.Dispose();
+                    var gpuResult = BakeLightingGpu(gpu, lightBakeCtx, patches, absoluteMin, absoluteMax, lmB1, lmB2, lmB3);
+                    baked = gpuResult.Baked;
+                    modelTexelHomePatchBuffer = gpuResult.TexelHomePatchBuffer;
+                    modelPatchFinalArr = gpuResult.PatchFinalArr;
+                    modelAmbientColor = gpuResult.AmbientColor;
+                    modelAmbientIntensity = gpuResult.AmbientIntensity;
                 }
+                else
+                {
+                    baked = BakeLightingCpu(lightBakeCtx, ref patches, lmB1, lmB2, lmB3);
+                }
+
+                //CompilerConsole.Step("Stitching lightmap seams...");
+                //LightmapSeamStitcher.Stitch(brushes, lmB1, lmB2, lmB3, lightmapResolution);
+
+                CompilerConsole.Step("Writing...");
+
+                var (lmNormal, lmTangent, lmBinormal) = LightmapWriter.WritePixels(lmB1, lmB2, lmB3, lightmapResolution);
+                (lmNormal, lmTangent, lmBinormal) = LightmapWriter.ApplyBilateralFilter(lmNormal, lmTangent, lmBinormal);
+
+                CompilerConsole.Header("Output");
+                CompilerConsole.Step("Saving lightmap archive (.clm)...");
+                LightmapWriter.SaveLightmapArchive(lmNormal, lmTangent, lmBinormal, baked.GroupLayers, mapPath);
+
+
+                GlobalMapData.ActiveMap.LightNodes = lightNodes.ToArray();
+                if(ModelTracker.Any)
+                {
+                    CompilerConsole.Step("Baking detail models...");
+
+                    models = useGPU
+                        ? ModelTracker.ConcatModelsGpu(gpu, allLights, modelTexelHomePatchBuffer, modelPatchFinalArr, lightmapResolution, modelAmbientColor, modelAmbientIntensity)
+                        : ModelTracker.ConcatModels(allLights);
+
+                    if (useGPU)
+                    {
+                        modelTexelHomePatchBuffer.Dispose();
+                        gpu.Dispose();
+                    }
+                }
+
+                lightGroupKeys = baked.LightGroupKeys;
+                bakedLightNodes = lightNodes.ToArray();
             }
 
             CompilerConsole.Step("Building AI node graph...");
@@ -437,8 +474,8 @@ namespace MapCompiler
                 Root = octreeRoot,
                 OctreeNodes = OctreeRoot.AllNodes,
                 Entities = entities,
-                LightNodes = lightNodes.ToArray(),
-                LightGroupKeys = baked.LightGroupKeys,
+                LightNodes = bakedLightNodes,
+                LightGroupKeys = lightGroupKeys,
                 MapModels = (models != null ? models.ToArray() : Array.Empty<MapPropModel>()),
 
                 StaticGeomVertices = finalLeafPolys.vertices,
@@ -525,7 +562,7 @@ namespace MapCompiler
 
             var gpuLayer = gpu.CreateLayer(lightmapResolution);
             CompilerConsole.Step("Baking index layer (static lights, GPU)...");
-            gpu.RunDirectLightingPass(ctx.StaticLights, gpuLayer);
+            if (ctx.StaticLights.Count > 0) gpu.RunDirectLightingPass(ctx.StaticLights, gpuLayer);   // a map whose lamps are all live bakes no direct light (the layer starts black)
 
             CompilerConsole.Header("Radiosity (GPU)");
 
@@ -537,7 +574,8 @@ namespace MapCompiler
             float[] patchSky = gpu.ComputePatchSkyVisibility(patchResources, texelHomePatchBuffer, patches.Length, lightmapResolution);
 
             CompilerConsole.Step("Seeding patches (GPU)...");
-            Vector3[] patchSeed = gpu.RunPatchSeed(gpuLayer, patchResources, patches.Length, lightmapResolution);
+            var seedLayer = HybridBake.SeedLayer(gpu, ctx.StaticLights, gpuLayer, lightmapResolution);   // live lamps seed the bounce too
+            Vector3[] patchSeed = gpu.RunPatchSeed(seedLayer, patchResources, patches.Length, lightmapResolution);
 
             CompilerConsole.Step("Bouncing patches (GPU)...");
             Vector3[] patchIndirect = gpu.RunPatchBounce(patchResources, texelHomePatchBuffer, patchSeed, patches.Length, lightmapResolution);
@@ -620,7 +658,7 @@ namespace MapCompiler
 
             using var lightNodePositions = gpu.PrepareLightNodePositions(lightNodes);
 
-            bool[][] nodeBlocked = gpu.BakeLightNodeOcclusion(lightNodePositions, allLights);
+            bool[][] nodeBlocked = allLights.Count > 0 ? gpu.BakeLightNodeOcclusion(lightNodePositions, allLights) : new bool[lightNodePositions.Count][];   // no baked lamps, nothing to occlude
             Vector3[][] indexNodeCoeffs = gpu.BakeLightNodeSH(lightNodePositions, texelHomePatchBuffer, patchFinalArr, lightmapResolution, ambientColorForNodes, LightCalculator.AmbientIntensity);
 
             var groupNodeCoeffsPerLayer = new Vector3[groupPatchColorsPerLayer.Count][][];
@@ -1034,6 +1072,7 @@ namespace MapCompiler
                 props.Add(new EntityProperty { Name = "ID", Value = lightId.ToString() });
                 entities[i].Properties = props.ToArray();
 
+                if (HybridBake.IsLive(ent)) { HybridBake.KeepForBounce(ent, light); lightId++; continue; }   // live lamps are drawn per frame; their bounce is baked
                 lights.Add(light);
                 lightId++;
             }

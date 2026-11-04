@@ -50,6 +50,9 @@ void main()
     vec4 Color2 = WorldPos;
     vec4 Color3 = vec4(GetWorldLightOutput_elq(LightCoordinate).xyz, 1.0);
 
+    if (!BakedLighting && !DisableLighting)
+        Color3.xyz = AmbientLightColor;
+
     vec3 lightTerm = ApplyRealtimeLights(Color3.xyz, Normal, Color2.xyz).xyz;
 
     Color3 = ApplyFog(vec4(ApplyLight(Color0.rgb, lightTerm), Color0.a), WorldPos.xyz);

@@ -105,6 +105,7 @@ public class BetterMouse
 
     public static Vector2 GetMovement()
     {
+        if (MainEngine.TestMode) return Vector2.Zero;   // scripted runs never read the mouse
         if(!MainEngine.RawInput) return -new Vector2(currentMouseState.X-previousMouseState.X,currentMouseState.Y-previousMouseState.Y);
         return SDLMouse.GetRelativeMotion();    
     }

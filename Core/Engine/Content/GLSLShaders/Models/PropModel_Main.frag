@@ -25,7 +25,7 @@ void main()
     if (texColor.a > 0.6)
         texColor.a = 1.0;
 
-    vec4 lightColor = Color;
+    vec4 lightColor = BakedLighting ? Color : vec4(AmbientLightColor, 1.0);
     lightColor = ApplyRealtimeLights(lightColor.xyz, Normal, WorldPos);
 
     vec4 finalColor = vec4(ApplyLight(texColor.xyz, lightColor.xyz), texColor.a);

@@ -22,7 +22,7 @@ namespace Microsoft.Xna.Framework.Graphics
     {
         // Matches: uniform <type> <name> [ arraySize ] ;
         private static readonly Regex UniformRegex = new Regex(
-            @"^\s*uniform\s+(?<type>float|int|bool|vec2|vec3|vec4|mat3|mat4|sampler2D|samplerCube)\s+" +
+            @"^\s*uniform\s+(?<type>float|int|bool|vec2|vec3|vec4|mat3|mat4|sampler2DShadow|samplerCubeShadow|sampler2D|samplerCube)\s+" +
             @"(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(\[\s*(?<arr>\d+)\s*\])?\s*;",
             RegexOptions.Compiled | RegexOptions.Multiline);
 
@@ -87,6 +87,10 @@ namespace Microsoft.Xna.Framework.Graphics
                 case "mat4": type = GLSLParameterType.Matrix; return true;
                 case "sampler2D": type = GLSLParameterType.Texture2D; return true;
                 case "samplerCube": type = GLSLParameterType.TextureCube; return true;
+                // Chisel: depth-compare samplers bind like their plain counterparts; the comparison
+                // comes from the SamplerState (FilterMode = Comparison) set on the parameter.
+                case "sampler2DShadow": type = GLSLParameterType.Texture2D; return true;
+                case "samplerCubeShadow": type = GLSLParameterType.TextureCube; return true;
                 default:
                     type = default;
                     return false;

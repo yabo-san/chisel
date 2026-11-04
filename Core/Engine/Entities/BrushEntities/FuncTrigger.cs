@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Brush volume: fires OnTriggerEnter/Stay/Exit for every entity that passes its filter.")]
     [ExposeEntityPropertyTarget("Filter Name", "The filter to use to filter out entities, if any.")]
     [RegisterEntityOutputs("OnTriggerEnter","OnTriggerExit","OnTriggerStay")]
     public class FuncTrigger : BrushEntity
@@ -69,7 +69,7 @@ namespace Engine.Entities.BrushEntities
     }
 
 
-    [EntityDescriptor()]
+    [EntityDescriptor("Brush volume: fires OnTriggerEnter/Exit for the first entity that passes its filter, then stops.")]
     [ExposeEntityPropertyTarget("Filter Name", "The filter to use to filter out entities, if any.")]
     [RegisterEntityOutputs("OnTriggerEnter", "OnTriggerExit")]
     public class FuncTriggerOnce : BrushEntity
@@ -123,7 +123,7 @@ namespace Engine.Entities.BrushEntities
         }
     }
 
-    [EntityDescriptor()]
+    [EntityDescriptor("Brush volume: fires OnTriggerEnter when the first filtered entity comes in and OnTriggerExit when the last one leaves.")]
     [ExposeEntityPropertyTarget("Filter Name", "The filter to use to filter out entities, if any.")]
     [RegisterEntityOutputs("OnTriggerEnter", "OnTriggerExit")]
     public class FuncTriggerAll : BrushEntity

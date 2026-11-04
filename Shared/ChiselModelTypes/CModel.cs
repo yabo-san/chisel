@@ -333,7 +333,7 @@ namespace Chisel.Models
         /// <returns> The created skinned mesh. </returns>
         public static CSkinnedMesh CreateFrom(GraphicsDevice graphicsDevice, CMeshData data)
         {
-            VertexBuffer vertexBuffer = new VertexBuffer(graphicsDevice, CSkinnedVertex.VertexDeclaration, data.Vertices.Length * CSkinnedVertex.VertexDeclaration.VertexStride, BufferUsage.WriteOnly);
+            VertexBuffer vertexBuffer = new VertexBuffer(graphicsDevice, CSkinnedVertex.VertexDeclaration, data.Vertices.Length, BufferUsage.WriteOnly);   // a count of vertices, not bytes (was x the stride: 80x the memory)
             vertexBuffer.SetData(0, data.Vertices, 0, data.Vertices.Length, CSkinnedVertex.VertexDeclaration.VertexStride);
 
             IndexBuffer indexBuffer = new IndexBuffer(graphicsDevice, IndexElementSize.ThirtyTwoBits, data.Indices.Length, BufferUsage.WriteOnly);

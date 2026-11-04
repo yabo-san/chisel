@@ -117,6 +117,8 @@ namespace Microsoft.Xna.Framework.Graphics
             return _programCache.GetProgram(vertexShader, pixelShader);
         }
         private ShaderProgram _shaderProgram = null;
+        /// <summary>Chisel: the program in use, so GLSLEffect passes skip redundant glUseProgram calls.</summary>
+        internal ShaderProgram CurrentShaderProgram { get => _shaderProgram; set => _shaderProgram = value; }
 
         static readonly float[] _posFixup = new float[4];
 
@@ -685,6 +687,17 @@ namespace Microsoft.Xna.Framework.Graphics
             var color = 0;
             var depth = 0;
             var stencil = 0;
+
+            // Chisel: a depth-format target (SurfaceFormat.Depth24/Depth32F) is depth-only. Its own
+            // texture is the depth attachment, so it gets no colour or extra depth storage.
+            if (preferredFormat.IsDepthFormat())
+            {
+                renderTarget.GLColorBuffer = 0;
+                renderTarget.GLDepthBuffer = 0;
+                renderTarget.GLStencilBuffer = 0;
+                renderTarget.GLDepthTexture = 0;
+                return;
+            }
             
             var sampleCount = GetClampedMultisampleCount(preferredFormat, preferredMultiSampleCount);
             if (sampleCount > 0 && preferredDepthFormat != DepthFormat.None)
@@ -751,6 +764,22 @@ namespace Microsoft.Xna.Framework.Graphics
 #endif
                 }
 
+#if !GLES
+                // Chisel: without MSAA the depth buffer is a sampleable texture instead of a
+                // renderbuffer (RenderTarget2D.DepthTexture). With MSAA the renderbuffer stays and
+                // a single-sample depth texture is created that resolves blit into.
+                if (depthInternalFormat != 0)
+                {
+                    renderTarget.GLDepthTexture = CreateDepthTexture(width, height, preferredDepthFormat == DepthFormat.Depth24Stencil8);
+                    if (sampleCount == 0)
+                    {
+                        renderTarget.GLColorBuffer = color;
+                        renderTarget.GLDepthBuffer = 0;
+                        renderTarget.GLStencilBuffer = 0;
+                        return;
+                    }
+                }
+#endif
                 if (depthInternalFormat != 0)
                 {
                     this.framebufferHelper.GenRenderbuffer(out depth);
@@ -774,6 +803,38 @@ namespace Microsoft.Xna.Framework.Graphics
             renderTarget.GLStencilBuffer = stencil;
         }
 
+#if !GLES
+        // Chisel: single-sample depth (or packed depth-stencil) texture backing RenderTarget2D.DepthTexture.
+        private int CreateDepthTexture(int width, int height, bool withStencil)
+        {
+            GL.GenTextures(1, out int texture);
+            GraphicsExtensions.CheckGLError();
+            GL.BindTexture(TextureTarget.Texture2D, texture);
+            GraphicsExtensions.CheckGLError();
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            GraphicsExtensions.CheckGLError();
+            if (withStencil)
+                GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Depth24Stencil8, width, height, 0, PixelFormat.DepthStencil, PixelType.UnsignedInt248, IntPtr.Zero);
+            else
+                GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.DepthComponent24, width, height, 0, PixelFormat.DepthComponent, PixelType.UnsignedInt, IntPtr.Zero);
+            GraphicsExtensions.CheckGLError();
+            // The texture unit we just bound is tracked by TextureCollection; force a rebind.
+            Textures.Dirty();
+            return texture;
+        }
+
+        private void AttachDepthTexture(IRenderTarget renderTarget)
+        {
+            var withStencil = renderTarget.DepthStencilFormat == DepthFormat.Depth24Stencil8;
+            this.framebufferHelper.FramebufferTexture2D(
+                (int)(withStencil ? FramebufferAttachment.DepthStencilAttachment : FramebufferAttachment.DepthAttachment),
+                (int)TextureTarget.Texture2D, renderTarget.GLDepthTexture, 0, 0);
+        }
+#endif
+
         internal void PlatformDeleteRenderTarget(IRenderTarget renderTarget)
         {
             var color = 0;
@@ -786,7 +847,16 @@ namespace Microsoft.Xna.Framework.Graphics
             stencil = renderTarget.GLStencilBuffer;
             colorIsRenderbuffer = color != 0;
 
-            if (color != 0)
+            if (renderTarget.GLDepthTexture != 0)
+            {
+                var depthTexture = renderTarget.GLDepthTexture;
+                GL.DeleteTextures(1, ref depthTexture);
+                GraphicsExtensions.CheckGLError();
+                renderTarget.GLDepthTexture = 0;
+            }
+
+            // Chisel: release renderbuffers and cached FBOs for every target, not only MSAA ones
+            // (non-MSAA targets own a depth texture and FBOs but no colour renderbuffer).
             {
                 if (colorIsRenderbuffer)
                     this.framebufferHelper.DeleteRenderbuffer(color);
@@ -844,6 +914,11 @@ namespace Microsoft.Xna.Framework.Graphics
                         var rt = this._currentRenderTargetBindings[i].RenderTarget as IRenderTarget;
                         this.framebufferHelper.FramebufferTexture2D((int)(FramebufferAttachment.ColorAttachment0 + i), (int) rt.GetFramebufferTarget(renderTargetBinding), rt.GLTexture);
                     }
+#if !GLES
+                    // Chisel: resolve MSAA depth into the sampleable depth texture too.
+                    if (renderTarget.GLDepthTexture != 0)
+                        AttachDepthTexture(renderTarget);
+#endif
                     this.glResolveFramebuffers.Add((RenderTargetBinding[])this._currentRenderTargetBindings.Clone(), glResolveFramebuffer);
                 }
                 else
@@ -863,6 +938,11 @@ namespace Microsoft.Xna.Framework.Graphics
                     renderTarget = renderTargetBinding.RenderTarget as IRenderTarget;
                     this.framebufferHelper.BlitFramebuffer(i, renderTarget.Width, renderTarget.Height);
                 }
+#if !GLES
+                var firstTarget = this._currentRenderTargetBindings[0].RenderTarget as IRenderTarget;
+                if (firstTarget.GLDepthTexture != 0 && firstTarget.GLDepthBuffer != 0)
+                    this.framebufferHelper.BlitDepthBuffer(firstTarget.Width, firstTarget.Height);
+#endif
                 if (renderTarget.RenderTargetUsage == RenderTargetUsage.DiscardContents && this.framebufferHelper.SupportsInvalidateFramebuffer)
                     this.framebufferHelper.InvalidateReadFramebuffer();
                 if (this._lastRasterizerState.ScissorTestEnable)
@@ -897,11 +977,23 @@ namespace Microsoft.Xna.Framework.Graphics
                     this.framebufferHelper.FramebufferRenderbuffer((int)FramebufferAttachment.DepthAttachment, renderTarget.GLDepthBuffer, 0);
                 if (renderTarget.GLStencilBuffer != 0)
                     this.framebufferHelper.FramebufferRenderbuffer((int)FramebufferAttachment.StencilAttachment, renderTarget.GLStencilBuffer, 0);
+#if !GLES
+                if (renderTarget.GLDepthBuffer == 0 && renderTarget.GLDepthTexture != 0)
+                    AttachDepthTexture(renderTarget);
+#endif
                 for (var i = 0; i < this._currentRenderTargetCount; ++i)
                 {
                     renderTargetBinding = this._currentRenderTargetBindings[i];
                     renderTarget = renderTargetBinding.RenderTarget as IRenderTarget;
                     var attachement = (int)(FramebufferAttachment.ColorAttachment0 + i);
+#if !GLES
+                    // Chisel: depth-format targets attach their texture (2D or one cube face) as depth.
+                    if (renderTargetBinding.RenderTarget.Format.IsDepthFormat())
+                    {
+                        this.framebufferHelper.FramebufferTexture2D((int)FramebufferAttachment.DepthAttachment, (int)renderTarget.GetFramebufferTarget(renderTargetBinding), renderTarget.GLTexture, 0, 0);
+                        continue;
+                    }
+#endif
                     if (renderTarget.GLColorBuffer != 0)
                         this.framebufferHelper.FramebufferRenderbuffer(attachement, renderTarget.GLColorBuffer, 0);
                     else
@@ -915,7 +1007,17 @@ namespace Microsoft.Xna.Framework.Graphics
                 this.framebufferHelper.BindFramebuffer(glFramebuffer);
             }
 #if !GLES
-            GL.DrawBuffers(this._currentRenderTargetCount, this._drawBuffers);
+            if (this._currentRenderTargetBindings[0].RenderTarget.Format.IsDepthFormat())
+            {
+                // Chisel: depth-only target (shadow map), no colour writes.
+                GL.DrawBuffer(DrawBufferMode.None);
+                GL.ReadBuffer(ReadBufferMode.None);
+            }
+            else
+            {
+                GL.DrawBuffers(this._currentRenderTargetCount, this._drawBuffers);
+                GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+            }
 #endif
 
             // Reset the raster state because we flip vertices

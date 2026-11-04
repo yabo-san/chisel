@@ -27,6 +27,12 @@ namespace Microsoft.Xna.Framework.Graphics
         {
             if (!IsDisposed)
             {
+                // Chisel: leave no device texture slot pointing at this texture once it's gone.
+                if (disposing && GraphicsDevice != null)
+                {
+                    GraphicsDevice.Textures?.Forget(this);
+                    GraphicsDevice.VertexTextures?.Forget(this);
+                }
                 DeleteGLTexture();
                 glLastSamplerState = null;
             }

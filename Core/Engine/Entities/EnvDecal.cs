@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities;
 
-[EntityDescriptor]
+[EntityDescriptor("Projects Decal Material onto the geometry inside its oriented box.")]
 [ExposeEntityProperty("Decal Material",Rockwall.EntityPropertyType.Material,"The texture to project with this decal.")]
 [ExposeEntityProperty("Decal Min Bounds", Rockwall.EntityPropertyType.Position, "The local-space minimum for the OBB that projects the decal.", defaultValue: "-0.5,-0.5,-0.25")]
 [ExposeEntityProperty("Decal Max Bounds", Rockwall.EntityPropertyType.Position, "The local-space maximum for the OBB that projects the decal.", defaultValue: "0.5,0.5,0.25")]

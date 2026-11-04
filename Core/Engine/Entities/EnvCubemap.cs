@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Reflection probe: the compiler bakes a cubemap here for nearby reflective surfaces.")]
     public class EnvCubemap : WorldEntity
     {
         public static List<EnvCubemap> Cubemaps = new List<EnvCubemap>();

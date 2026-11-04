@@ -116,7 +116,18 @@ namespace Engine.Entities
         /// Recalculates a path to a new target point, projected onto the floor from <paramref name="_targetPoint"/>
         /// </summary>
         /// <param name="_targetPoint">The point we want to reach that will be projected onto the floor</param>
+        /// <summary>Time spent in FindNewPath (Stopwatch ticks, running), for perf windows.</summary>
+        public static long RepathTicks, RepathCount;
+
         protected void FindNewPath(Vector3 _targetPoint)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            FindNewPathInner(_targetPoint);
+            RepathTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            RepathCount++;
+        }
+
+        private void FindNewPathInner(Vector3 _targetPoint)
         {
             Vector3 targetPoint = _targetPoint;
             var hit = BSPRoot.TraceRay(new Ray(_targetPoint, Vector3.Down), 100f, false);
@@ -239,6 +250,12 @@ namespace Engine.Entities
         /// steers around obstacles Doom-monster style.
         /// </summary>
         /// <returns>Where the agent should next move</returns>
+        private const int MaxSkipAhead = 8;
+
+        // (not cached: a door opening or shutting changes where a waypoint's floor is and whether the next is walkable)
+        private Vector3 FloorWaypoint(int i) => AINodeUtils.ProjectOnFloor(waypoints[i].position, entity);
+        private bool OnwardWalkable(int i) => AINodeUtils.IsPathWalkable(FloorWaypoint(i), FloorWaypoint(i + 1), out _);
+
         protected Vector3 GetMoveTarget()
         {
             lastProbes.Clear();
@@ -265,10 +282,13 @@ namespace Engine.Entities
                 pathProgress++;
             }
 
-            // Skip ahead to the furthest waypoint we can that ALSO connects onward to the following waypoint
-            for (int skip = waypoints.Count - 1; skip > pathProgress; skip--)
+            // Skip ahead to the furthest waypoint we can that ALSO connects onward to the following waypoint.
+            // Only the next MaxSkipAhead are tried: on a long path every step traced to every waypoint
+            // (a 20-60 ms spike when a guard set off across the map); the farther ones come in reach as
+            // he walks.
+            for (int skip = Math.Min(waypoints.Count - 1, pathProgress + MaxSkipAhead); skip > pathProgress; skip--)
             {
-                var floorWaypoint = AINodeUtils.ProjectOnFloor(waypoints[skip].position, entity);
+                var floorWaypoint = FloorWaypoint(skip);
                 float heightDifference = float.Abs(projectedPos.Y - floorWaypoint.Y);
                 if (heightDifference > 0.1f)
                 {
@@ -287,13 +307,9 @@ namespace Engine.Entities
                     continue;
                 }
 
-                if (skip < waypoints.Count - 1)
+                if (skip < waypoints.Count - 1 && !OnwardWalkable(skip))
                 {
-                    Vector3 nextFloorWaypoint = AINodeUtils.ProjectOnFloor(waypoints[skip + 1].position, entity);
-                    if (!AINodeUtils.IsPathWalkable(floorWaypoint, nextFloorWaypoint, out _))
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 pathProgress = skip;

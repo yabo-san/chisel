@@ -143,6 +143,7 @@ public partial class EntityInspectorWindow : Window
         propertyEditorHost.IsEnabled = false;
 
         BuildCommonPropertyList();
+        RefreshPropertySelection();
     }
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -354,6 +355,8 @@ public partial class EntityInspectorWindow : Window
         var selected = classnameBox.SelectedItem as string;
         if (selected == null || !GlobalEditorData.RegisteredClassnames.Contains(selected)) return;
 
+        classUsage.Text = ClassUsage(selected);
+
         for (int i = 0; i < entityRefs.Length; i++)
         {
             entityRefs[i].EntityName = selected;
@@ -434,9 +437,12 @@ public partial class EntityInspectorWindow : Window
 
     private void RefreshPropertySelection()
     {
+        ArchetypeMarkList();   // grey inherited keys (EntityInspectorWindow.Archetypes.cs)
         if (propertyList.SelectedItem is not EntityPropertyInspector selected)
         {
             propertyEditorHost.IsEnabled = false;
+            // With no key selected the help box shows what the class is for.
+            hintText.Text = entityRefs.Length == 1 ? ClassUsage(entityRefs[0].EntityName) : "";
             return;
         }
 
@@ -458,6 +464,7 @@ public partial class EntityInspectorWindow : Window
         propertyEditorHost.Content = BuildEditorFor(selected, values);
         expectedPropType.Text = $"Expected Value Type: {selected.type}";
         hintText.Text = selected.hint;
+        ArchetypeDecorate(selected, values);   // inherited values, Reset, the Archetype dropdown (EntityInspectorWindow.Archetypes.cs)
     }
 
     private Control BuildEditorFor(EntityPropertyInspector prop, List<string> currentValues)
@@ -555,6 +562,12 @@ public partial class EntityInspectorWindow : Window
         bool allSame = values.Distinct().Count() == 1;
         classnameBox.Text = allSame ? values[0] : "<multiple values>";
         classnameBox.IsEnabled = allSame;
+        classUsage.Text = allSame ? ClassUsage(values[0]) : "";
+    }
+
+    private static string ClassUsage(string classname)
+    {
+        return GlobalEditorData.RegisteredEntityMeta.TryGetValue(classname, out var meta) ? meta.Usage ?? "" : "";
     }
 
     private void outputVisualizer_SelectionChanged(object? sender, SelectionChangedEventArgs e)

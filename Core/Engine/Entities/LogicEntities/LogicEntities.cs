@@ -11,7 +11,7 @@ using static Engine.Entities.LogicEntities.LogicCompare;
 
 namespace Engine.Entities.LogicEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Fires OnMapSpawn once the map has loaded. The usual start of a map's logic.")]
     [RegisterEntityOutputs("OnMapSpawn")]
     public class LogicAuto : WorldEntity
     {
@@ -45,7 +45,7 @@ namespace Engine.Entities.LogicEntities
         }
     }
 
-    [EntityDescriptor()]
+    [EntityDescriptor("Holds a true/false value (SetValue/ToggleValue). Test fires OnTrue or OnFalse.")]
     [RegisterEntityInputs("SetValue","ToggleValue","Test")]
     [RegisterEntityOutputs("OnTrue","OnFalse")]
     public class LogicBranch : WorldEntity
@@ -64,7 +64,7 @@ namespace Engine.Entities.LogicEntities
         }
     }
 
-    [EntityDescriptor()]
+    [EntityDescriptor("Compares a value with a comparison value on Compare and fires OnLessThan/OnEqualTo/OnNotEqualTo/OnGreaterThan.")]
     [ExposeEntityProperty("Initial Value", Rockwall.EntityPropertyType.Float)]
     [ExposeEntityProperty("Initial Comparison Value", Rockwall.EntityPropertyType.Float)]
     [RegisterEntityInputs("SetValue", "SetComparison", "Compare")]
@@ -135,7 +135,7 @@ namespace Engine.Entities.LogicEntities
             }
         }
     }
-    [EntityDescriptor()]
+    [EntityDescriptor("Prints its input parameter to the console. For debugging I/O chains.")]
     [RegisterEntityInputs("Print")]
     public class LogicPrint : WorldEntity
     {
@@ -148,7 +148,7 @@ namespace Engine.Entities.LogicEntities
             RegisterInputLocally("Print", (s, e) => { MainEngine.Instance.Console.WriteDirect(s); });
         }
     }
-    [EntityDescriptor()]
+    [EntityDescriptor("Adds, subtracts, multiplies or divides A and B and fires OnValueComputed with the result.")]
     [RegisterEntityInputs("SetA","SetB","Add","Subtract","Divide","Multiply")]
     [RegisterEntityOutputs("OnValueComputed")]
     public class LogicArithmetic : WorldEntity
@@ -234,7 +234,7 @@ namespace Engine.Entities.LogicEntities
             }
         }
     }
-    [EntityDescriptor]
+    [EntityDescriptor("Fires OnTick every Tick Interval seconds while enabled.")]
     [ExposeEntityProperty("Tick Interval", Rockwall.EntityPropertyType.Float, "How many seconds between each OnTick firing while this entity is active", defaultValue: "1")]
     [ExposeEntityProperty("Is Enabled", Rockwall.EntityPropertyType.Bool, "If false, no ticks will fire.", defaultValue: "1")]
     [RegisterEntityInputs("EnableTicking", "DisableTicking", "SetTickInterval")]

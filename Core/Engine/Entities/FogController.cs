@@ -9,11 +9,11 @@ using static Assimp.Metadata;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
-    [ExposeEntityProperty("Fog Color", Rockwall.EntityPropertyType.Color)]
-    [ExposeEntityProperty("Fog Intensity", Rockwall.EntityPropertyType.Float)]
-    [ExposeEntityProperty("Fog Start", Rockwall.EntityPropertyType.Float)]
-    [ExposeEntityProperty("Fog End", Rockwall.EntityPropertyType.Float)]
+    [EntityDescriptor("Distance fog for the whole map: color, intensity and the start/end depths. Place one.")]
+    [ExposeEntityProperty("Fog Color", Rockwall.EntityPropertyType.Color, "Colour the world fades to.")]
+    [ExposeEntityProperty("Fog Intensity", Rockwall.EntityPropertyType.Float, "0 = no fog, 1 = fully fogged past Fog End.")]
+    [ExposeEntityProperty("Fog Start", Rockwall.EntityPropertyType.Float, "Distance where the fog begins, in units.")]
+    [ExposeEntityProperty("Fog End", Rockwall.EntityPropertyType.Float, "Distance where the fog is strongest, in units.")]
     public class FogController : WorldEntity
     {
         public FogController()

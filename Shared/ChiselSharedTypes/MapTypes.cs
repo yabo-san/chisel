@@ -489,6 +489,8 @@ namespace Rockwall
     // Everything the compiler knows about one entity class.
     public class EntityClassMetadata
     {
+        // One-line class usage text for the inspector (from [EntityDescriptor("...")]).
+        public string Usage = "";
         public List<EntityPropertyDescriptor> Properties = new();
         public List<string> Inputs = new();
         public List<string> Outputs = new();

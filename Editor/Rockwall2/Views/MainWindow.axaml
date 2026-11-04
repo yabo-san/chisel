@@ -38,6 +38,11 @@
 								<MenuItem Header="Open Map" x:Name="MapFileOpenItem" Click="MapFileOpen"/>
 								<MenuItem Header="Save Map" x:Name="MapFileSaveItem" Click="MapFileSave"/>
 								<MenuItem Header="Save Map As" x:Name="MapFileSaveAsItem" Click="MapFileSaveAs"/>
+								<Separator/>
+								<MenuItem Header="Compile" InputGesture="Ctrl+B" Click="MapCompile"/>
+								<MenuItem Header="Compile and Run" InputGesture="Ctrl+Shift+B" Click="MapCompileRun"/>
+								<MenuItem Header="Compile and Run at Camera" InputGesture="Ctrl+R" Click="MapCompileRunAtCamera"
+										  ToolTip.Tip="Runs the game on the CRT, starting where the 3D view's camera is and looking the same way."/>
 							</MenuItem>
 							<MenuItem Header="Options">
 								<MenuItem Header="Fast Vis"

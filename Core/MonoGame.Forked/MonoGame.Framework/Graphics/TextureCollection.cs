@@ -60,6 +60,20 @@ namespace Microsoft.Xna.Framework.Graphics
             HighestUsedSlot = -1;
         }
 
+        /// <summary>
+        /// Chisel: drop a texture that is being disposed from every slot, so the next draw doesn't
+        /// re-bind a dead GL name (GL_INVALID_OPERATION, or the wrong texture once the name is reused).
+        /// </summary>
+        internal void Forget(Texture texture)
+        {
+            for (var i = 0; i < _textures.Length; i++)
+            {
+                if (_textures[i] != texture) continue;
+                _textures[i] = null;
+                _dirty |= 1 << i;
+            }
+        }
+
         internal void Dirty()
         {
             _dirty = int.MaxValue;

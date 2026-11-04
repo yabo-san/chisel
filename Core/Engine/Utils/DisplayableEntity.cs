@@ -66,8 +66,6 @@ namespace Engine.Utils
         protected readonly Vector4[] realtimeLightColorsCache = new Vector4[MaxRealtimeLightsPerObject];
         protected readonly Vector4[] realtimeLightSpotDataCache = new Vector4[MaxRealtimeLightsPerObject];
         protected int realtimeLightCountCache;
-        private Light[] topRealtimeLights;
-        private float[] topRealtimeKeys;
 
         private int staticLightCount;
         public static bool FlipWinding = false;
@@ -101,54 +99,29 @@ namespace Engine.Utils
         /// before rendering, you may experience unwanted lighting artifacts.
         /// </summary>
         /// <param name="position">The position of this <see cref="Displayable"/> in world-space.</param>
+        /// <summary>
+        /// Extra ambient light for this object alone, added to the base pass's ambient: Thief's
+        /// object highlight (darkengine/src/render/mlight.c:66-67, mld_multi_hilight added to the
+        /// ambient). The game sets it on whatever the player can frob. 0 = none.
+        /// </summary>
+        public float Highlight;
+
         public virtual void CheckForLights(Vector3 position, float ambientIntensity = 1f)
         {
             InDir = true;
 
-            topRealtimeLights ??= new Light[MaxRealtimeLightsPerObject];
-            topRealtimeKeys ??= new float[MaxRealtimeLightsPerObject];
+            // Forward-light fallback (transparent bodygroups); opaque surfaces get per-light interaction passes.
+            realtimeLightCountCache = Rendering.Lighting.LightManager.GatherForwardLightsNear(position,
+                realtimeLightPositionsCache, realtimeLightColorsCache, realtimeLightSpotDataCache, MaxRealtimeLightsPerObject);
 
-            var realtimeLights = MainEngine.CurrentRealtimeLights.GetValues();
-            int keptRT = 0;
-            for (int i = 0; i < realtimeLights.Length; i++)
+            if (!Rendering.Lighting.LightManager.BakedLighting)
             {
-                var light = realtimeLights[i];
-                float distSq = Vector3.DistanceSquared(position, light.Position);
-                float key = distSq > light.Range * light.Range ? float.PositiveInfinity : distSq;
-
-                if (keptRT < MaxRealtimeLightsPerObject)
-                {
-                    int insertAt = keptRT++;
-                    while (insertAt > 0 && topRealtimeKeys[insertAt - 1] > key)
-                    {
-                        topRealtimeKeys[insertAt] = topRealtimeKeys[insertAt - 1];
-                        topRealtimeLights[insertAt] = topRealtimeLights[insertAt - 1];
-                        insertAt--;
-                    }
-                    topRealtimeKeys[insertAt] = key;
-                    topRealtimeLights[insertAt] = light;
-                }
-                else if (key < topRealtimeKeys[MaxRealtimeLightsPerObject - 1])
-                {
-                    int insertAt = MaxRealtimeLightsPerObject - 1;
-                    while (insertAt > 0 && topRealtimeKeys[insertAt - 1] > key)
-                    {
-                        topRealtimeKeys[insertAt] = topRealtimeKeys[insertAt - 1];
-                        topRealtimeLights[insertAt] = topRealtimeLights[insertAt - 1];
-                        insertAt--;
-                    }
-                    topRealtimeKeys[insertAt] = key;
-                    topRealtimeLights[insertAt] = light;
-                }
-            }
-
-            realtimeLightCountCache = keptRT;
-            for (int i = 0; i < keptRT; i++)
-            {
-                var light = topRealtimeLights[i];
-                realtimeLightPositionsCache[i] = new Vector4(light.Position, light.Range);
-                realtimeLightColorsCache[i] = new Vector4(light.Color.ToVector3(), light.Intensity);
-                realtimeLightSpotDataCache[i] = new Vector4(light.Rotation, MathHelper.ToRadians(light.Type == Light.LightType.Point ? -1 : light.Angle));
+                // No bake: no static-light list, sun term or SH probes. The ambient comes from
+                // AmbientLightColor in the shader and every light from its own pass.
+                staticLightCount = 0;
+                Array.Clear(currentIndirectSH);
+                InDir = false;
+                return;
             }
 
             if (nodes == null || Vector3.DistanceSquared(position, lastPos) > 0.01f)
@@ -316,6 +289,13 @@ namespace Engine.Utils
         {
             if (!DrawShadow) return;
 
+            // Real shadow maps replace the projected sun blob/decal shadow.
+            if (Rendering.Lighting.InteractionRenderer.Enabled)
+            {
+                if (shadowDecalIndex != -1) DeleteShadow();
+                return;
+            }
+
             var lightDir = GetLightDir();
             var pos = overrideShadowProjectionPoint ?? Transform.Translation;
 
@@ -429,12 +409,14 @@ namespace Engine.Utils
                 p.Param("shine").SetValue(GlobalMapData.LoadedMaterials[MaterialID].Reflectivity);
             }
 
-            if (MainEngine.ShaderRealtimeLightPositions != null)
+            Rendering.Lighting.LightManager.ApplyBaseLighting(p);
+            if (Highlight > 0f) p.Param("AmbientLightColor").SetValue(Rendering.Lighting.LightManager.AmbientColor + new Vector3(Highlight));
             {
                 p.Param("realtimeLightPositions").SetValue(realtimeLightPositionsCache);
                 p.Param("realtimeLightColors").SetValue(realtimeLightColorsCache);
                 p.Param("realtimeLightSpotData").SetValue(realtimeLightSpotDataCache);
-                p.Param("realtimeLightCount").SetValue(realtimeLightCountCache);
+                // Opaque models get per-light passes instead (transparent bodygroups re-enable these).
+                p.Param("realtimeLightCount").SetValue(Rendering.Lighting.InteractionRenderer.Enabled ? 0 : realtimeLightCountCache);
             }
             if (EnvCubemap.Cubemaps != null && EnvCubemap.Cubemaps.Count > 0)
             {
@@ -459,7 +441,9 @@ namespace Engine.Utils
             p.Param("fogEnd").SetValue(MainEngine.Instance.FogEndDepth);
             p.Param("fogIntensity").SetValue(MainEngine.Instance.FogStrength);
 
-            diffuseIntensity = CMath.MoveTowards(diffuseIntensity, InDir ? MainEngine.Instance.DirectionalLightStrength : 0, MainEngine.PreviousFrameDelta * 5);
+            diffuseIntensity = Rendering.Lighting.LightManager.BakedLighting && !Rendering.Lighting.HybridLighting.SunLive   // the live sun lights models itself
+                ? CMath.MoveTowards(diffuseIntensity, InDir ? MainEngine.Instance.DirectionalLightStrength : 0, MainEngine.PreviousFrameDelta * 5)
+                : 0f;
             p.Param("DiffuseIntensity").SetValue(diffuseIntensity);
         }
         public void Dispose()

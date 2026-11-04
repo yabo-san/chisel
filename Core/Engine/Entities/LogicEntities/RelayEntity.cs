@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities.LogicEntities
 {
-    [EntityDescriptor()]
+    [EntityDescriptor("Passes Trigger through to OnTrigger. A junction for wiring many outputs to many inputs.")]
     [RegisterEntityInputs("Trigger")]
     [RegisterEntityOutputs("OnTrigger")]
     public class LogicRelay : WorldEntity

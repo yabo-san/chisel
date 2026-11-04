@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Engine.Entities.BrushEntities;
-[EntityDescriptor()]
+[EntityDescriptor("Brush that slides Move Amount along Move Direction when used or triggered, and returns after Wait Time.")]
 [ExposeEntityProperty("Enable Use", EntityPropertyType.Bool, "Determines if this sliding entity can be activated by the 'Use' input. (eg. players)", defaultValue = "0")]
 [ExposeEntityProperty("Move Direction", EntityPropertyType.Direction, "The direction this moves when interacted (0,1,0 is up, along the Y axis).", defaultValue="0,1,0")]
 [ExposeEntityProperty("Move Amount", EntityPropertyType.Float, "How far to move along the direction.", defaultValue = "0")]

@@ -25,7 +25,7 @@ void main()
         texColor.a = 1.0;
     }
 
-    vec3 light = Color.rgb;
+    vec3 light = BakedLighting ? Color.rgb : AmbientLightColor;
 
     for (int j = 0; j < realtimeLightCount; j++)
     {

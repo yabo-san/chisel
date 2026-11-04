@@ -30,6 +30,8 @@ namespace Engine.SaveSystem
         {
             public int entityId;
             public Guid entitySaveID;
+            /// <summary>The network ID, so a save loaded on every machine of a session names the same objects (0 in old saves).</summary>
+            public uint netId;
             public EntityReference reference;
             public Vector3 velocity;
             public CustomSaveData customData;
@@ -82,6 +84,10 @@ namespace Engine.SaveSystem
             Formatting = Formatting.None,
         };
         public static Save GetActiveSave() => currentSave;
+        /// <summary>The folder saves live in; a save's name is its file name there without ".sav".</summary>
+        public static string SavePath => savePath;
+        /// <summary>A save was written (its file path). The game hands a session's save to the other machines from here.</summary>
+        public static Action<string> Saved;
 
         private static void ApplyCommonSaveFields(WorldEntity ent, Save.EntitySaveData entityRef, Vector3 positionOffset)
         {
@@ -135,6 +141,7 @@ namespace Engine.SaveSystem
             if (!EntityCompiler.EntityLookupTable.ContainsKey(entityRef.reference.EntityName)) return null;
 
             var ent = (WorldEntity)Activator.CreateInstance(EntityCompiler.EntityLookupTable[entityRef.reference.EntityName]);
+            ent.NetID = entityRef.netId;
             ApplyCommonSaveFields(ent, entityRef, positionOffset);
             ApplyBrushEntityData(ent, entityRef, positionOffset);
             return ent;
@@ -346,6 +353,7 @@ namespace Engine.SaveSystem
                             onComplete: () =>
                             {
                                 RestoreAndSpawnBatch(entityData);
+                                Network.Net.OnSaveRestored();
 
                                 MainEngine.Instance.PostLoadFrameSleep = 10;
 
@@ -363,8 +371,9 @@ namespace Engine.SaveSystem
                     var spath = $"{savePath}/{saveName}.sav";
 
                     using (var screenshot = RenderEngine.TakeScreenshot(512, 512))
+                    using (var thumb = File.Create($"{spath}.png"))   // closed, so the next save can write it
                     {
-                        screenshot.SaveAsPng(File.OpenWrite($"{spath}.png"), 512, 512);
+                        screenshot.SaveAsPng(thumb, 512, 512);
                     }
 
                     currentSave.entityData = BuildEntitySaveData();
@@ -376,6 +385,7 @@ namespace Engine.SaveSystem
 
                     string json = JsonConvert.SerializeObject(currentSave, settings);
                     File.WriteAllText(spath, json);
+                    Saved?.Invoke(spath);
 
                     Logger.AppendInfo($"Saved @ {PhysicsEngine.AllBodies.Count} bodies and {PhysicsEngine.AllShapes.Count} shapes");
 
@@ -476,6 +486,7 @@ namespace Engine.SaveSystem
                     {
                         entityId = i,
                         entitySaveID = be.SaveID,
+                        netId = Network.Net.SaveNetIdOf(entity),
                         reference = new EntityReference
                         {
                             EntityName = entity.GetType().Name,
@@ -500,6 +511,7 @@ namespace Engine.SaveSystem
                     {
                         entityId = i,
                         entitySaveID = entity.SaveID,
+                        netId = Network.Net.SaveNetIdOf(entity),
                         reference = new EntityReference
                         {
                             EntityName = entity.GetType().Name,

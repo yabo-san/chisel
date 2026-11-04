@@ -12,8 +12,10 @@ using Rockwall2.Views;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Xml.Linq;
@@ -108,6 +110,16 @@ public static class MapTools
 
     public static bool FastVisEnabled = true;
     public static int LightmapRes = 8;
+
+    /// <summary>
+    /// Display the game opens on when the editor launches it: "crt" (the first 1024x768 display,
+    /// never the main one) unless ROCKWALL_RUN_DISPLAY says otherwise. Empty = the game's default.
+    /// </summary>
+    public static string RunDisplay = Environment.GetEnvironmentVariable("ROCKWALL_RUN_DISPLAY") ?? "crt";
+    /// <summary>Extra arguments appended to the game's command line (the test driver uses it).</summary>
+    public static string ExtraRunArgs = "";
+    /// <summary>The last command line the editor launched the game with.</summary>
+    public static string LastRunCommand = "";
 
     static Queue<Brush> removeBrushes = new Queue<Brush>();
     static Queue<EntityReference> removeEntities = new Queue<EntityReference>();
@@ -511,7 +523,13 @@ public static class MapTools
         VisGroupManager.PruneStale();
         SaveMap(ActivePath);
     }
-    public static void BuildMap(bool run)
+    /// <summary>
+    /// Compiles the map; with run, launches the game on it. With atCamera the game starts where the
+    /// editor's 3D camera is, looking the same way (DarkRadiant's camera sync, the cheap way: the
+    /// game's "setpos x y z yaw pitch" through -postload; the player's eye is its position and
+    /// both use the same yaw/pitch convention, so the pose passes straight through).
+    /// </summary>
+    public static void BuildMap(bool run, bool atCamera = false)
     {
         // Nobody likes stale cheese
         FileHandler.SaveCurrentMap();
@@ -526,6 +544,9 @@ public static class MapTools
         }
 
         LeakPoints = null;
+
+        // The compiler reads the same entity data as the inspector; bring it up to date first.
+        if (EntityDataRefresher.EnsureFresh()) MapperView.ReloadEntityMetadata();
 
         ProcessStartInfo startInfo = new ProcessStartInfo();
         startInfo.CreateNoWindow = false;
@@ -565,10 +586,30 @@ public static class MapTools
             // Hopefully this will fix the issue of the game just running anyway even if the map compiler fails.
             if (run && exeProcess.HasExited && exeProcess.ExitCode == 0)
             {
-                RunCommands([$"{Path.GetFileNameWithoutExtension(ConfigManager.currentConfig.GamePath)} -map \"{Path.ChangeExtension(ActivePath, "crm")}\""],
-                            Path.GetDirectoryName(ConfigManager.currentConfig.GamePath));
+                RunGame(Path.ChangeExtension(ActivePath, "crm"), atCamera);
             }
         }
+    }
+    static void RunGame(string compiledMap, bool atCamera)
+    {
+        var args = new StringBuilder();
+        // The full path: a bare name relies on the shell searching the working directory.
+        args.Append('"').Append(Path.GetFullPath(ConfigManager.currentConfig.GamePath)).Append('"');
+        args.Append(" -nosplash");
+        if (!string.IsNullOrEmpty(RunDisplay)) args.Append($" -display {RunDisplay}");
+        args.Append($" -map \"{compiledMap}\"");
+        if (atCamera)
+        {
+            var p = Viewport3DCamera.position;
+            args.Append(string.Format(CultureInfo.InvariantCulture,
+                " -postload \"setpos {0:0.00} {1:0.00} {2:0.00} {3:0.0} {4:0.0}\"",
+                p.X, p.Y, p.Z, Viewport3DCamera.Yaw, Viewport3DCamera.Pitch));
+        }
+        if (!string.IsNullOrEmpty(ExtraRunArgs)) args.Append(' ').Append(ExtraRunArgs);
+
+        LastRunCommand = args.ToString();
+        Console.WriteLine($"run: {LastRunCommand}");
+        RunCommands([LastRunCommand], Path.GetDirectoryName(ConfigManager.currentConfig.GamePath));
     }
     static void RunCommands(List<string> cmds, string workingDirectory = "")
     {
@@ -585,7 +626,12 @@ public static class MapTools
             psi.Environment["PATH"] = $"{workingDirectory}:{Environment.GetEnvironmentVariable("PATH")}";
         }
         process.StartInfo = psi;
+        // Echo the game's output into the editor's console (and keep the pipes drained).
+        process.OutputDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine($"game: {e.Data}"); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine($"game: {e.Data}"); };
         process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
         using (StreamWriter sw = process.StandardInput)
         {
             foreach (var cmd in cmds)

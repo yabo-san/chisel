@@ -796,6 +796,16 @@ namespace Microsoft.Xna.Framework.Graphics
 				glInternalFormat = PixelInternalFormat.CompressedRgbaPvrtc4Bppv1Img;
 				glFormat = PixelFormat.CompressedTextureFormats;
 				break;
+            case SurfaceFormat.Depth24:
+                glInternalFormat = PixelInternalFormat.DepthComponent24;
+                glFormat = PixelFormat.DepthComponent;
+                glType = PixelType.UnsignedInt;
+                break;
+            case SurfaceFormat.Depth32F:
+                glInternalFormat = PixelInternalFormat.DepthComponent32f;
+                glFormat = PixelFormat.DepthComponent;
+                glType = PixelType.Float;
+                break;
             case InvalidFormat: 
             default:
                     throw new NotSupportedException(string.Format("The requested SurfaceFormat `{0}` is not supported.", format));
@@ -854,6 +864,12 @@ namespace Microsoft.Xna.Framework.Graphics
             return false;
         }
 
+        /// <summary>True for the Chisel depth-texture formats (depth-only render targets).</summary>
+        public static bool IsDepthFormat(this SurfaceFormat surfaceFormat)
+        {
+            return surfaceFormat == SurfaceFormat.Depth24 || surfaceFormat == SurfaceFormat.Depth32F;
+        }
+
         public static int GetSize(this SurfaceFormat surfaceFormat)
         {
             switch (surfaceFormat)
@@ -899,6 +915,8 @@ namespace Microsoft.Xna.Framework.Graphics
                 case SurfaceFormat.Color:
                 case SurfaceFormat.ColorSRgb:
                 case SurfaceFormat.Single:
+                case SurfaceFormat.Depth24:
+                case SurfaceFormat.Depth32F:
                 case SurfaceFormat.Rg32:
                 case SurfaceFormat.HalfVector2:
                 case SurfaceFormat.NormalizedByte4:

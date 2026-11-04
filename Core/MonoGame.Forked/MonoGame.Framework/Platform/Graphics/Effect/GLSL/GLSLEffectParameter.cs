@@ -43,20 +43,66 @@ namespace Microsoft.Xna.Framework.Graphics
             SamplerState = SamplerState.LinearWrap;
         }
 
-        public void SetValue(bool value) => Data = value;
-        public void SetValue(int value) => Data = Type == GLSLParameterType.Single ? (object)(float)value : value;
-        public void SetValue(float value) => Data = Type == GLSLParameterType.Int32 ? (object)(int)value : value;
-        public void SetValue(float[] value) => Data = value;
-        public void SetValue(Vector2 value) => Data = value;
-        public void SetValue(Vector3 value) => Data = Type == GLSLParameterType.Vector4 ? (object)new Vector4(value, 1f) : value;
-        public void SetValue(Vector4 value) => Data = Type == GLSLParameterType.Vector3 ? (object)new Vector3(value.X, value.Y, value.Z) : value;
-        public void SetValue(Vector4[] value) => Data = value;
-        public void SetValue(Vector3[] value) => Data = value;
-        public void SetValue(Color value) => Data = value.ToVector4();
-        public void SetValue(Matrix value) => Data = value;
-        public void SetValue(Matrix[] value) => Data = value;
+        // Chisel: every SetValue bumps Version, and Apply skips the GL call when the program
+        // already holds this version (GL keeps uniforms per program). A pass applies every
+        // parameter of its effect, so without this each draw re-sent all of them (the bone
+        // palette, the light arrays): most of the CPU cost of a draw. Setting a value type to
+        // what it already is doesn't count as a change. Arrays always do (their contents may
+        // have changed in place), so callers that edit an array must call SetValue again.
+        internal int Version = 1;
+
+        private void Set<T>(T value) where T : struct, IEquatable<T>
+        {
+            if (Data is T old && old.Equals(value)) return;
+            Data = value;
+            Version++;
+        }
+
+        private void SetObject(object value)
+        {
+            Data = value;
+            Version++;
+        }
+
+        public void SetValue(bool value) => Set(value);
+        public void SetValue(int value) { if (Type == GLSLParameterType.Single) Set((float)value); else Set(value); }
+        public void SetValue(float value) { if (Type == GLSLParameterType.Int32) Set((int)value); else Set(value); }
+        public void SetValue(float[] value) => SetObject(value);
+        public void SetValue(Vector2 value) => Set(value);
+        public void SetValue(Vector3 value) { if (Type == GLSLParameterType.Vector4) Set(new Vector4(value, 1f)); else Set(value); }
+        public void SetValue(Vector4 value) { if (Type == GLSLParameterType.Vector3) Set(new Vector3(value.X, value.Y, value.Z)); else Set(value); }
+        public void SetValue(Vector4[] value) => SetObject(value);
+        public void SetValue(Vector3[] value) => SetObject(value);
+        public void SetValue(Color value) => Set(value.ToVector4());
+        public void SetValue(Matrix value) => Set(value);
+        public void SetValue(Matrix[] value) => SetObject(value);
         public void SetValue(Texture2D value) => Data = value;
         public void SetValue(TextureCube value) => Data = value;
+
+        // the version each program last received (programs per parameter are few: a short list)
+        private int[] _appliedPrograms = new int[4];
+        private int[] _appliedVersions = new int[4];
+        private int _appliedCount;
+
+        private bool AlreadyApplied(int program)
+        {
+            for (int i = 0; i < _appliedCount; i++)
+            {
+                if (_appliedPrograms[i] != program) continue;
+                if (_appliedVersions[i] == Version) return true;
+                _appliedVersions[i] = Version;
+                return false;
+            }
+            if (_appliedCount == _appliedPrograms.Length)
+            {
+                Array.Resize(ref _appliedPrograms, _appliedCount * 2);
+                Array.Resize(ref _appliedVersions, _appliedCount * 2);
+            }
+            _appliedPrograms[_appliedCount] = program;
+            _appliedVersions[_appliedCount] = Version;
+            _appliedCount++;
+            return false;
+        }
 
         private int _lastProgram = -1;
         private int _lastLocation = -1;
@@ -78,7 +124,10 @@ namespace Microsoft.Xna.Framework.Graphics
             return location;
         }
 
-        internal void Apply(int program)
+        /// <summary>Chisel: skip uploads a program already has (r_uniformcache 0 turns it off, for comparison).</summary>
+        public static bool CacheUniforms = true;
+
+        internal void Apply(int program, bool force = false)
         {
             if (Type == GLSLParameterType.Texture2D || Type == GLSLParameterType.TextureCube)
                 return;
@@ -89,6 +138,9 @@ namespace Microsoft.Xna.Framework.Graphics
             var location = GetLocation(program);
             if (location == -1)
                 return; // Not present in this particular linked program (or optimized out).
+
+            if (AlreadyApplied(program) && !force)
+                return;
 
             switch (Type)
             {

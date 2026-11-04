@@ -20,6 +20,11 @@ uniform vec3 sunColor;
 
 uniform vec2 screenSize;
 
+// Base (ambient) pass. With BakedLighting off, surfaces get only AmbientLightColor here (TDM
+// ambient_world) and every light is added on top by its own interaction pass.
+uniform bool BakedLighting;
+uniform vec3 AmbientLightColor;
+
 vec4 GetLightOutput(vec3 inputColor, vec3 AmbientColor)
 {
     return vec4(inputColor + AmbientColor, 1.0);

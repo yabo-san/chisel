@@ -10,8 +10,8 @@ using System.Threading.Tasks;
 
 namespace Engine.Entities
 {
-    [EntityDescriptor()]
-    [ExposeEntityProperty("Model", EntityPropertyType.Model)]
+    [EntityDescriptor("Static model prop (.ccmdl). No logic, no physics.")]
+    [ExposeEntityProperty("Model", EntityPropertyType.Model, "Model file to draw, relative to the content folder (Models/Props/crate.ccmdl).")]
     internal class DetailModel : WorldEntity
     {
         public DetailModel() 

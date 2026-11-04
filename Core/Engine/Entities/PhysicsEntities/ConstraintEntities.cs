@@ -11,7 +11,7 @@ using Engine.Console;
 
 namespace Engine.Entities.PhysicsEntities;
 
-[EntityDescriptor()]
+[EntityDescriptor("Fixed point in the world for constraints and ropes to attach to.")]
 public class PhysicsAnchorEntity : WorldEntity
 {
     public PhysicsAnchorEntity()
@@ -46,7 +46,7 @@ public class AnchorController : EntityController
     }
 }
 
-[EntityDescriptor]
+[EntityDescriptor("Welds Entity A to Entity B.")]
 [ExposeEntityPropertyTarget("Entity A", "Target name of the first entity to be constrained")]
 [ExposeEntityPropertyTarget("Entity B", "Target name of the second entity to be constrained")]
 public class FixedConstraintEntity : WorldEntity
@@ -98,7 +98,7 @@ public class FixedConstraintEntity : WorldEntity
     }
 }
 
-[EntityDescriptor]
+[EntityDescriptor("Spring between Entity A and Entity B with distance limits, damping and frequency.")]
 [ExposeEntityPropertyTarget("Entity A", "Target name of the first entity to be constrained")]
 [ExposeEntityPropertyTarget("Entity B", "Target name of the second entity to be constrained")]
 [ExposeEntityProperty("Auto Max Distance", Rockwall.EntityPropertyType.Bool, "If true, max distance is computed from the entities' starting distance apart")]
@@ -156,7 +156,7 @@ public class SpringConstraintEntity : WorldEntity
     }
 }
 
-[EntityDescriptor]
+[EntityDescriptor("Ball joint: pins Entity A and Entity B together at this point.")]
 [ExposeEntityPropertyTarget("Entity A", "Target name of the first entity to be constrained")]
 [ExposeEntityPropertyTarget("Entity B", "Target name of the second entity to be constrained")]
 public class PointConstraintEntity : WorldEntity
