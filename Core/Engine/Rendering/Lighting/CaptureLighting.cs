@@ -39,6 +39,15 @@ public static class CaptureLighting
     public static int FaceStart { get; private set; }
     public static int FaceEnd { get; private set; } = 6;
 
+    /// <summary>
+    /// What the next sweep captures, when the game chooses (only the probes of sectors a player
+    /// is near, so a recapture costs the same on a big map as on a small one). null = every env_cubemap, as stock. An entry
+    /// that is not one of the map's env_cubemaps is a probe only: its faces go to <see cref="RuntimeProbes.CubeCaptured"/>
+    /// and no reflection textures are kept for it.
+    /// </summary>
+    public static List<EnvCubemap> Only;
+    static List<EnvCubemap> sweep;
+
     static int next, face, frames;
     static bool firstFace;
     static EnvCubemap pending;   // all six faces drawn last frame, not read back yet
@@ -59,8 +68,13 @@ public static class CaptureLighting
         frames++;
         if (pending != null)
         {
-            if (pending.diffusionMaps != null) foreach (var map in pending.diffusionMaps) map?.Dispose();
-            pending.diffusionMaps = BuildMips(target, 6);
+            bool keep = all.Contains(pending);   // an env_cubemap keeps its six sizes for reflections; a probe only its numbers
+            var maps = BuildMips(target, 6, keep);
+            if (keep)
+            {
+                if (pending.diffusionMaps != null) foreach (var map in pending.diffusionMaps) map?.Dispose();
+                pending.diffusionMaps = maps;
+            }
             RuntimeProbes.CubeCaptured?.Invoke(pending, probeFaces);
             pending = null;
             FaceStart = FaceEnd = 0;   // the readback is this frame's whole share: no faces on top of it
@@ -69,16 +83,18 @@ public static class CaptureLighting
         if (next == 0 && face == 0)
         {
             sweepMs = 0; worstMs = 0; shadowMs = 0; faces = 0; frames = 1;
+            sweep = Only != null ? new List<EnvCubemap>(Only) : all;
             foreach (var gone in captureSunCache.Keys.Where(l => !LightManager.Contains(l)).ToList()) captureSunCache.Remove(gone);   // a new map
         }
-        batch.Add(all[next]);
+        if (sweep.Count == 0) { FaceStart = FaceEnd = 0; return batch; }   // nothing chosen: no faces this frame
+        batch.Add(sweep[next]);
         FaceStart = face;
         FaceEnd = Math.Min(6, face + Math.Max(1, FacesPerFrame.GetValue()));
         firstFace = true;
         // The sun's shadow map follows the view it is drawn for (ShadowMaps.ComputeParallelMatrices). For a capture it is
         // fitted once round the probe, every direction out to the sun shadow distance, and kept in a cache of the capture's
         // own: the probe's faces share it, and the main view's sun shadow is left as it was (no redraw on either side).
-        SunFit = new BoundingSphere(all[next].Position, ShadowMaps.SunDistance.GetValue());
+        SunFit = new BoundingSphere(sweep[next].Position, ShadowMaps.SunDistance.GetValue());
         foreach (var light in LightManager.Lights)
         {
             if (!light.IsParallel) continue;
@@ -128,9 +144,10 @@ public static class CaptureLighting
             face = FaceEnd;
             if (face >= 6) { face = 0; next++; }
         }
-        if (next < all.Count || pending != null) return true;
+        int count = (sweep ?? all).Count;
+        if (next < count || pending != null) return true;
         next = 0;
-        System.Console.WriteLine($"[cubemaps] {all.Count} captured{(Lit ? ", lit" : "")}, {faces} faces, {sweepMs:0.0} ms (worst frame {worstMs:0.0} ms, shadow maps {shadowMs:0.0} ms) over {frames} frames");
+        if (faces > 0) System.Console.WriteLine($"[cubemaps] {count} captured{(Lit ? ", lit" : "")}, {faces} faces, {sweepMs:0.0} ms (worst frame {worstMs:0.0} ms, shadow maps {shadowMs:0.0} ms) over {frames} frames");
         RuntimeProbes.Captured?.Invoke();
         return false;
     }
@@ -165,12 +182,12 @@ public static class CaptureLighting
     /// The six sizes a cubemap keeps (128 down to 4 pixels): the faces read back once, each size the average of 2x2 of the
     /// one above (a box mip; ScaleCube resized each size from 128 bilinearly, sampling a handful of pixels for the small ones).
     /// </summary>
-    internal static TextureCube[] BuildMips(RenderTargetCube target, int count)
+    internal static TextureCube[] BuildMips(RenderTargetCube target, int count, bool keep = true)
     {
         var gd = MainEngine.Instance.GraphicsDevice;
         int size = target.Size;
         var maps = new TextureCube[count];
-        for (int m = 0; m < count; m++) maps[m] = new TextureCube(gd, Math.Max(1, size >> m), false, target.Format);
+        for (int m = 0; keep && m < count; m++) maps[m] = new TextureCube(gd, Math.Max(1, size >> m), false, target.Format);
         var level = new Color[size * size];
         var half = new Color[(size / 2) * (size / 2)];
         for (int f = 0; f < 6; f++)
@@ -178,7 +195,7 @@ public static class CaptureLighting
             var face = (CubeMapFace)f;
             target.GetData(face, level);
             int s = size;
-            maps[0].SetData(face, level);
+            maps[0]?.SetData(face, level);
             for (int m = 1; m < count; m++)
             {
                 int h = Math.Max(1, s / 2);
@@ -190,13 +207,13 @@ public static class CaptureLighting
                         half[y * h + x] = new Color((a.R + b.R + c.R + d.R + 2) >> 2, (a.G + b.G + c.G + d.G + 2) >> 2,
                                                     (a.B + b.B + c.B + d.B + 2) >> 2, (a.A + b.A + c.A + d.A + 2) >> 2);
                     }
-                maps[m].SetData(face, 0, null, half, 0, h * h);
+                maps[m]?.SetData(face, 0, null, half, 0, h * h);
                 if (h == RuntimeProbes.ProbeFaceSize) Array.Copy(half, probeFaces[f] ??= new Color[h * h], h * h);   // for the probes
                 (level, half) = (half, level);   // the new size becomes the source of the next
                 s = h;
             }
             if (level.Length != size * size) (level, half) = (half, level);
         }
-        return maps;
+        return keep ? maps : null;
     }
 }

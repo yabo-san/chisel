@@ -563,7 +563,7 @@ namespace Engine.Rendering
         private static void CaptureCubemaps(GameTime time)
         {
             cubemapsNeedCapture = false;
-            if (EnvCubemap.Cubemaps.Count == 0) return;
+            if (EnvCubemap.Cubemaps.Count == 0 && Lighting.CaptureLighting.Only == null) return;   // or the game's own probes
 
             var gd = Instance.GraphicsDevice;
             cubemapCaptureTarget ??= new RenderTargetCube(gd, CubemapCaptureSize, false, SurfaceFormat.Color, DepthFormat.Depth24);
