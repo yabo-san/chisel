@@ -84,6 +84,17 @@ public static class InteractionRenderer
     internal static RasterizerState ModelScissor => Displayable.FlipWinding ? worldScissor : modelScissor;
     internal static readonly RasterizerState NoCullScissor = new RasterizerState { CullMode = CullMode.None, ScissorTestEnable = true };
 
+    /// <summary>Another view in the same frame (a cubemap face): forget the draws, keep this frame's shadow maps.</summary>
+    internal static void BeginView()
+    {
+        models.Clear();
+        brushes.Clear();
+        brushSet.Clear();
+        modelsFlushed = brushesFlushed = 0;
+        worldFlushed = false;
+        Recording = false;
+    }
+
     /// <summary>Start of a frame: forget last frame's draws.</summary>
     public static void BeginFrame()
     {

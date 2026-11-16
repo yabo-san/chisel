@@ -462,6 +462,7 @@ internal static partial class ShadowMaps
         var slice = new BoundingFrustum(camView * Matrix.CreatePerspectiveFieldOfView(fovY, aspect, 0.1f, dist));
         var corners = slice.GetCorners();
         var sphere = BoundingSphere.CreateFromPoints(corners);
+        if (CaptureLighting.SunFit is BoundingSphere fit) sphere = fit;   // a cubemap capture: every direction round the probe
         float radius = MathF.Ceiling(sphere.Radius);
 
         var dir = Vector3.Normalize(light.Direction);

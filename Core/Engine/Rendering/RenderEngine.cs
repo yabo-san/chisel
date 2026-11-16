@@ -1,4 +1,4 @@
-﻿using Chisel.Collision;
+using Chisel.Collision;
 using Chisel.Utils;
 using Cyotek.Drawing.BitmapFont;
 using Engine;
@@ -590,9 +590,9 @@ namespace Engine.Rendering
             gd.SamplerStates[5] = LightmapTextureSamplerState;
             gd.SamplerStates[6] = LightmapTextureSamplerState;
 
-            foreach (var cube in EnvCubemap.Cubemaps)
+            foreach (var cube in Lighting.CaptureLighting.Batch(EnvCubemap.Cubemaps, cubemapCaptureTarget))   // a few faces a frame, not all at once
             {
-                for (int i = 0; i < 6; i++)
+                for (int i = Lighting.CaptureLighting.FaceStart; i < Lighting.CaptureLighting.FaceEnd; i++)
                 {
                     float yaw = MathHelper.ToRadians(cubeFaceYawPitch[i].X);
                     float pitch = MathHelper.ToRadians(cubeFaceYawPitch[i].Y);
@@ -619,21 +619,9 @@ namespace Engine.Rendering
                 }
 
                 gd.SetRenderTarget(null);
-
-                if (cube.diffusionMaps != null)
-                {
-                    foreach (var map in cube.diffusionMaps)
-                    {
-                        map?.Dispose();
-                    }
-                }
-
-                cube.diffusionMaps = new TextureCube[6];
-                for (int m = 0; m < 6; m++)
-                {
-                    cube.diffusionMaps[m] = CubemapMipmapGenerator.ScaleCube(cubemapCaptureTarget, cubemapCaptureTarget.Size >> m);
-                }
+                Lighting.CaptureLighting.FinishCube(cube);   // all six faces in: read back next frame
             }
+            cubemapsNeedCapture = Lighting.CaptureLighting.AfterBatch(EnvCubemap.Cubemaps);   // the rest next frame
 
             foreach (var cube in EnvCubemap.Cubemaps)
             {
@@ -643,7 +631,6 @@ namespace Engine.Rendering
                 }
             }
 
-            Lighting.RuntimeProbes.Captured?.Invoke();   // the game projects the new captures to probes
             EnvCubemap.cubeRendering = false;
             Displayable.FlipWinding = false;
             isWindingFlipped = false;

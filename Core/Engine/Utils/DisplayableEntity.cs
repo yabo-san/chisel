@@ -48,6 +48,7 @@ namespace Engine.Utils
         protected Vector3 lastShadowPos = new Vector3(float.NegativeInfinity);
         protected Vector3[] currentIndirectSH = new Vector3[9];
         private Vector3[] currentIndirectSHBlend = new Vector3[9];
+        private Vector3 probePos; private int probeVersion = -1;   // RuntimeProbes.Fill's cache
         private LightNodeBundle.LightNode[] nodes;
         private Vector3 lastPos; 
 
@@ -119,7 +120,7 @@ namespace Engine.Utils
                 // No bake: no static-light list, sun term or SH probes. The ambient comes from
                 // AmbientLightColor in the shader and every light from its own pass.
                 staticLightCount = 0;
-                Rendering.Lighting.RuntimeProbes.Fill(position, currentIndirectSH);   // probes from captured cubemaps, else zeros
+                Rendering.Lighting.RuntimeProbes.Fill(position, currentIndirectSH, ref probePos, ref probeVersion);   // run-time probes, else zeros
                 InDir = false;
                 return;
             }
