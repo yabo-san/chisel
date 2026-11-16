@@ -1466,7 +1466,7 @@ namespace Engine.Utils
             if (Rendering.Lighting.InteractionRenderer.Enabled)
             {
                 // Transparent surfaces can't take additive light passes: they use the forward lights.
-                fx.Param("realtimeLightCount").SetValue(transparent ? realtimeLightCountCache : 0);
+                fx.Param("realtimeLightCount").SetValue(transparent || isEyeBodygroup ? realtimeLightCountCache : 0);   // eyes are drawn only here, so they take the forward lights too
                 fx.Param("realtimeLightPositions").SetValue(realtimeLightPositionsCache);
                 fx.Param("realtimeLightColors").SetValue(realtimeLightColorsCache);
                 fx.Param("realtimeLightSpotData").SetValue(realtimeLightSpotDataCache);
