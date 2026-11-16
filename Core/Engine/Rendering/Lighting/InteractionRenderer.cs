@@ -77,8 +77,11 @@ public static class InteractionRenderer
     };
 
     // World brushes are wound one way, models the other (see RenderEngine.Render).
-    internal static readonly RasterizerState WorldScissor = new RasterizerState { CullMode = CullMode.CullClockwiseFace, ScissorTestEnable = true };
-    internal static readonly RasterizerState ModelScissor = new RasterizerState { CullMode = CullMode.CullCounterClockwiseFace, ScissorTestEnable = true };
+    // A mirrored view (a cubemap capture, Displayable.FlipWinding) turns both windings round (CaptureLighting.cs).
+    private static readonly RasterizerState worldScissor = new RasterizerState { CullMode = CullMode.CullClockwiseFace, ScissorTestEnable = true };
+    private static readonly RasterizerState modelScissor = new RasterizerState { CullMode = CullMode.CullCounterClockwiseFace, ScissorTestEnable = true };
+    internal static RasterizerState WorldScissor => Displayable.FlipWinding ? modelScissor : worldScissor;
+    internal static RasterizerState ModelScissor => Displayable.FlipWinding ? worldScissor : modelScissor;
     internal static readonly RasterizerState NoCullScissor = new RasterizerState { CullMode = CullMode.None, ScissorTestEnable = true };
 
     /// <summary>Start of a frame: forget last frame's draws.</summary>

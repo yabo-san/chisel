@@ -36,7 +36,8 @@ void main()
     vec3 diffuse;
     vec3 specular = CalculateCombinedLighting(WorldPos.xyz, N, V, specColor.r, specColor.g, diffuse);
 
-    vec3 ambient = BakedLighting ? EvaluateSH(indirectSH, N) : AmbientLightColor;
+    // On a live map indirectSH holds the run-time probes (zero when none): added to the flat ambient
+    vec3 ambient = BakedLighting ? EvaluateSH(indirectSH, N) : AmbientLightColor + max(EvaluateSH(indirectSH, N), vec3(0.0));
 
     vec3 reflection = vec3(0.0, 0.0, 0.0);
     if (specColor.b > 0.01)

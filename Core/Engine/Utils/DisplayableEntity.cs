@@ -119,7 +119,7 @@ namespace Engine.Utils
                 // No bake: no static-light list, sun term or SH probes. The ambient comes from
                 // AmbientLightColor in the shader and every light from its own pass.
                 staticLightCount = 0;
-                Array.Clear(currentIndirectSH);
+                Rendering.Lighting.RuntimeProbes.Fill(position, currentIndirectSH);   // probes from captured cubemaps, else zeros
                 InDir = false;
                 return;
             }

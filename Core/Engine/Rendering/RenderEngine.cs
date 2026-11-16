@@ -598,6 +598,7 @@ namespace Engine.Rendering
                     float pitch = MathHelper.ToRadians(cubeFaceYawPitch[i].Y);
 
                     ViewMatrix = Matrix.CreateTranslation(-cube.Position) * Matrix.CreateScale(-1, 1, 1) * Matrix.Invert(Matrix.CreateFromYawPitchRoll(yaw, pitch, 0));
+                    Lighting.CaptureLighting.BeginFace(CubemapCaptureSize);   // this face's lights and shadow maps
 
                     gd.SetRenderTarget(cubemapCaptureTarget, CubeMapFace.PositiveX + i);
                     gd.Clear(ClearOptions.DepthBuffer | ClearOptions.Target, Color.Black, gd.Viewport.MaxDepth, 0);
@@ -614,7 +615,7 @@ namespace Engine.Rendering
                     RenderWorld(time, cube.Position, renderDecalsAndParticles: false, flipWinding: true,
                                 drawSkybox: true, allow3DSkybox: true,
                                 ref captureSkyboxVisible,
-                                renderEntities: false, skyboxFlipWinding: false);
+                                renderEntities: false, skyboxFlipWinding: false, mainView: Lighting.CaptureLighting.Lit);
                 }
 
                 gd.SetRenderTarget(null);
@@ -642,6 +643,7 @@ namespace Engine.Rendering
                 }
             }
 
+            Lighting.RuntimeProbes.Captured?.Invoke();   // the game projects the new captures to probes
             EnvCubemap.cubeRendering = false;
             Displayable.FlipWinding = false;
             isWindingFlipped = false;
@@ -654,6 +656,7 @@ namespace Engine.Rendering
 
             gd.SetRenderTarget(null);
             PrepareWorldShaders();
+            Lighting.CaptureLighting.End();   // the main view's lights again
         }
 
         /// <summary>
